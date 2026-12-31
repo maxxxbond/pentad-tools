@@ -252,8 +252,11 @@ class QrDialog(QDialog):
         elif revision == self.revision:
             self.status.setText(error or "QR image saved.")
         self.save.setEnabled(bool(self.rendered and self.rendered[2] == self.revision))
-        if revision != self.revision:
-            self.timer.start()
+        # changed() owns the debounce timer. If it is still active, leave
+        # its original deadline alone. If it expired while this job was
+        # busy, render the latest valid revision now (never replay a save).
+        if revision != self.revision and not self.timer.isActive():
+            self.render()
 
     def choose_output(self):
         if not self.rendered or self.job:
