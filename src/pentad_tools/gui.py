@@ -1,5 +1,6 @@
 """Desktop window; the child payload and result are identical to the CLI."""
 
+from collections import Counter
 import json
 from pathlib import Path
 from PySide6.QtCore import QProcess, Qt, QUrl, Signal
@@ -25,6 +26,10 @@ from PySide6.QtWidgets import (
 )
 from .catalog import TOOLS, validate_options
 from .cli import runner_argv
+
+# The form may hold files for switching tools, but never more than the
+# largest batch any visible owner operation can accept.
+MAX_GUI_INPUTS = max(spec.maximum for spec in TOOLS.values() if spec.gui)
 
 
 def password_edit(value=""):
@@ -367,24 +372,34 @@ class Window(QMainWindow):
             self.inputs.item(i).data(Qt.ItemDataRole.UserRole)
             for i in range(self.inputs.count())
         }
+        pending = []
         for source in paths:
             p = Path(source).expanduser().absolute()
-            if str(p) not in known and p.is_file():
-                item = QListWidgetItem(p.name)
-                item.setToolTip(str(p))
-                item.setData(Qt.ItemDataRole.UserRole, str(p))
-                self.inputs.addItem(item)
-                known.add(str(p))
+            name = str(p)
+            if name in known or not p.is_file():
+                continue
+            if len(known) >= MAX_GUI_INPUTS:
+                self.state.setText(f"Up to {MAX_GUI_INPUTS} files at a time. No files were added; split the selection into batches.")
+                return
+            pending.append(p)
+            known.add(name)
+        # Admit the whole valid batch before touching the list. An overflowing
+        # drop cannot add some files or clear an existing result/draft.
+        for p in pending:
+            item = QListWidgetItem(p.name)
+            item.setToolTip(str(p))
+            item.setData(Qt.ItemDataRole.UserRole, str(p))
+            self.inputs.addItem(item)
         self._disambiguate()
         self.refresh()
 
     def _disambiguate(self):
         items = [self.inputs.item(i) for i in range(self.inputs.count())]
         paths = [Path(item.data(Qt.ItemDataRole.UserRole)) for item in items]
-        names = [p.name for p in paths]
+        names = Counter(p.name for p in paths)
         for item, p in zip(items, paths):
             item.setText(
-                p.name if names.count(p.name) == 1 else f"{p.name} · {p.parent}"
+                p.name if names[p.name] == 1 else f"{p.name} · {p.parent}"
             )
 
     def move_current(self, delta):

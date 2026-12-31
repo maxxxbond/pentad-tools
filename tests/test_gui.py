@@ -119,6 +119,62 @@ class Gui(unittest.TestCase):
         self.assertEqual(field.text(),"")
         self.assertEqual(src.read_bytes(),initial)
 
+    def test_oversize_file_drop_is_atomic_and_keeps_existing_result(self):
+        from pentad_tools.catalog import TOOLS
+        limit = max(spec.maximum for spec in TOOLS.values() if spec.gui)
+        self.select("checksum")
+        original = self.root / "existing.txt"
+        original.write_bytes(b"fixture")
+        self.w.add_files([original])
+        result = self.click_run()
+        self.assertTrue(result["ok"])
+        before = self.w.result.toPlainText()
+        self.assertTrue(self.w.result.isVisible())
+        paths = [self.root / f"input-{i}.txt" for i in range(limit)]
+        for path in paths:
+            path.write_bytes(b"fixture")
+        self.w.inputs.filesDropped.emit([str(p) for p in paths])
+        self.assertEqual(self.w.inputs.count(), 1)
+        self.assertEqual(self.w.inputs.item(0).text(), "existing.txt")
+        self.assertIn(f"Up to {limit}", self.w.state.text())
+        self.assertIn("No files were added", self.w.state.text())
+        self.assertTrue(self.w.result.isVisible())
+        self.assertEqual(self.w.result.toPlainText(), before)
+        self.assertIsNone(self.w.job)
+        self.assertTrue(self.w.run.isEnabled())
+        # Duplicate and non-file paths do not consume the valid-file budget.
+        self.w.add_files([original, self.root, self.root / "missing", *paths[:-1], paths[0]])
+        self.assertEqual(self.w.inputs.count(), limit)
+        self.assertTrue(self.w.run.isEnabled())
+        self.w.add_files([paths[-1]])
+        self.assertEqual(self.w.inputs.count(), limit)
+        self.w.inputs.setCurrentRow(0)
+        self.w.remove_files()
+        self.assertEqual(self.w.inputs.count(), limit - 1)
+        self.w.add_files([paths[-1]])
+        self.assertEqual(self.w.inputs.count(), limit)
+        self.assertEqual(self.w.inputs.item(limit - 1).text(), paths[-1].name)
+        self.select("pdf.lock")
+        self.assertEqual(self.w.inputs.count(), limit)
+        self.assertFalse(self.w.run.isEnabled())
+        self.select("checksum")
+        self.assertTrue(self.w.run.isEnabled())
+
+    def test_oversize_empty_drop_leaves_list_empty(self):
+        from pentad_tools.catalog import TOOLS
+        limit = max(spec.maximum for spec in TOOLS.values() if spec.gui)
+        paths = [self.root / f"input-{i}.txt" for i in range(limit + 1)]
+        for path in paths:
+            path.write_bytes(b"fixture")
+        self.select("checksum")
+        self.w.add_files(paths)
+        self.assertEqual(self.w.inputs.count(), 0)
+        self.assertFalse(self.w.run.isEnabled())
+        self.assertIn("No files were added", self.w.state.text())
+        self.w.add_files(paths[:limit])
+        self.assertEqual(self.w.inputs.count(), limit)
+        self.assertTrue(self.w.run.isEnabled())
+
     def test_archive_zip_form_without_native_backend_and_optional_secret(self):
         from unittest.mock import patch
         source=self.root/"selected.txt"
@@ -212,6 +268,8 @@ class Gui(unittest.TestCase):
         self.w.inputs.setFocus()
         QTest.keyClick(self.w.inputs, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
         self.assertIn("Two", self.w.inputs.item(0).text())
+        self.w.remove_files()
+        self.assertEqual(self.w.inputs.item(0).text(), "scan.pdf")
         self.assertIsNone(self.w.job)
 
     def test_cancel_stops_real_helper_and_does_not_publish(self):
