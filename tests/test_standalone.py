@@ -625,6 +625,68 @@ time.sleep(30)
         self.assertEqual(result["text"], "")
         self.assertEqual(result["outputs"], [])
 
+    def test_compression_preflights_resolved_batch_before_native_work(self):
+        from unittest.mock import patch
+        from pentad_tools.host import FileSession
+        from pentad_tools.engine.pentad_tool_core import Job
+
+        supported = self.root / "first.PNG"
+        supported.write_bytes(png_bytes())
+        unsupported = self.root / "last.tiff"
+        unsupported.write_bytes(b"fixture")
+        disguised = self.root / "last.png"
+        disguised.symlink_to(unsupported)
+        marker = self.root / "native-called"
+        fake = self.root / "magick"
+        fake.write_text('#!/bin/sh\nprintf called > "$TEST_NATIVE_MARKER"\nexit 23\n')
+        fake.chmod(0o700)
+        self.env["TEST_NATIVE_MARKER"] = str(marker)
+        self.env["PATH"] = str(self.root) + os.pathsep + self.env.get("PATH", "")
+        for paths in ([supported, unsupported], [supported, disguised], [unsupported, supported]):
+            with self.subTest(paths=[p.name for p in paths]):
+                result = self.job("image.compress", paths)
+                self.assertFalse(result["ok"], result)
+                self.assertIn("last.tiff", result["reason"])
+                self.assertIn("JXL", result["reason"])
+                self.assertIn("choose Convert", result["reason"])
+                self.assertFalse(marker.exists(), "No native invocation for a known-invalid batch")
+                request = {"operation":"image.compress", "inputs":[p.as_uri() for p in paths], "options":{}}
+                with patch.object(Job, "link", side_effect=AssertionError("No input should be linked")):
+                    actual = FileSession().run(request)
+                self.assertFalse(actual["ok"])
+                self.assertEqual(actual["reason"], result["reason"])
+                self.assertFalse(list(self.root.glob(".pentad-tool-*")))
+                self.assertFalse(list(self.root.glob("*-compressed.*")))
+        self.assertEqual(supported.read_bytes(), png_bytes())
+        self.assertEqual(unsupported.read_bytes(), b"fixture")
+        self.assertTrue(disguised.is_symlink())
+
+    @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick 7")
+    def test_compression_alias_and_extensionless_input_remain_supported(self):
+        jpeg = self.root / "source.jpg"
+        subprocess.run(["magick", "-size", "120x120", "gradient:blue-red", "-quality", "100", str(jpeg)],
+                       check=True, env=self.env)
+        alias = self.root / "alias.JPE"
+        alias.write_bytes(jpeg.read_bytes())
+        no_suffix = self.root / "picture"
+        no_suffix.write_bytes(png_bytes(120, 120))
+        link = self.root / "displayed-as.tiff"
+        link.symlink_to(alias)
+        before = (alias.read_bytes(), no_suffix.read_bytes())
+        result = self.job("image.compress", [link, no_suffix], quality="60")
+        self.assertTrue(result["ok"], result)
+        for item in result["outputs"]:
+            output = self.root / item["name"]
+            self.assertIn(output.suffix, (".jpg", ".png"))
+            self.assertTrue(output.read_bytes().startswith(b"\xff\xd8") if output.suffix == ".jpg" else output.read_bytes().startswith(b"\x89PNG"))
+        self.assertEqual((alias.read_bytes(), no_suffix.read_bytes()), before)
+        self.assertTrue(link.is_symlink())
+        from pentad_tools.image_formats import COMPRESSIBLE_IMAGES, COMPRESSION_FORMATS, output_image_suffix
+        self.assertEqual(TOOLS["image.compress"].extensions, COMPRESSIBLE_IMAGES)
+        self.assertEqual(set(COMPRESSIBLE_IMAGES), {"png", "jpg", "jpeg", "jpe", "webp", "avif", "heic", "jxl"})
+        self.assertTrue(all(output_image_suffix("." + ext.upper()) in COMPRESSION_FORMATS for ext in COMPRESSIBLE_IMAGES))
+        self.assertEqual(output_image_suffix(""), ".png")
+
     @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick 7")
     def test_image_metadata_and_compression_preserve_originals(self):
         src = self.root / "metadata.png"

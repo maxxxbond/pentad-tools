@@ -5,8 +5,9 @@ import re
 import threading
 import time
 
+from ..image_formats import COMPRESSION_FORMATS, COMPRESSION_FORMAT_LABEL, output_image_suffix
 from .pentad_tool_heif import check_heif, HEIF_SUFFIXES, INVALID as HEIF_INVALID
-from .pentad_tool_core import MAX_TEXT, ToolError, _savings, choice, each, run, split_name
+from .pentad_tool_core import MAX_TEXT, ToolError, _savings, check_cancelled, choice, each, run, split_name
 
 
 IMAGE_FORMATS = {'jpg': ('.jpg', 90), 'png': ('.png', None), 'webp': ('.webp', 85), 'avif': ('.avif', 60), 'heic': ('.heic', 70)}
@@ -18,8 +19,7 @@ def _magick(job, argv, timeout=180):
 
 
 def _image_suffix(path):
-    suffix = split_name(path.name)[1].lower()
-    return '.jpg' if suffix in ('.jpeg', '.jpe') else suffix or '.png'
+    return output_image_suffix(split_name(path.name)[1])
 
 
 def image_convert(job, options):
@@ -250,17 +250,23 @@ def image_crop(job, options):
 
 def image_compress(job, options):
     quality = int(choice(options, 'quality', ('60', '75', '85'), '75'))
-    before = after = skipped = 0
-    for path in each(job.inputs):
-        name = job.link(path)
+    # Validate the resolved paths as a batch before linking, encoding or
+    # publishing even the first image. Suffix metadata is not a codec probe.
+    planned = []
+    for path in job.inputs:
+        check_cancelled()
         suffix = _image_suffix(path)
+        if suffix not in COMPRESSION_FORMATS:
+            raise ToolError(f'{path.name}: compression supports {COMPRESSION_FORMAT_LABEL}; choose Convert for other formats')
+        planned.append((path, suffix))
+    before = after = skipped = 0
+    for path, suffix in each(planned):
+        name = job.link(path)
         out = job.scratch(name + '.out' + suffix)
         if suffix == '.png':
             settings = ['-define', 'png:compression-level=9', '-define', 'png:compression-filter=5']
-        elif suffix in ('.jpg', '.webp', '.avif', '.heic', '.jxl'):
-            settings = ['-quality', str(quality)] + (['-sampling-factor', '4:2:0', '-interlace', 'JPEG'] if suffix == '.jpg' else [])
         else:
-            raise ToolError(f'{path.name}: compression supports JPEG, PNG, WebP, AVIF and HEIC')
+            settings = ['-quality', str(quality)] + (['-sampling-factor', '4:2:0', '-interlace', 'JPEG'] if suffix == '.jpg' else [])
         _magick(job, [name, '-auto-orient', '-strip', *settings, out.name])
         size_in, size_out = path.stat().st_size, out.stat().st_size
         if size_out >= size_in:

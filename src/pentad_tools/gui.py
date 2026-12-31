@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from .image_formats import COMPRESSION_FORMAT_LABEL
 from .catalog import TOOLS, validate_options
 from .cli import runner_argv
 
@@ -316,6 +317,8 @@ class Window(QMainWindow):
             hint = f"This tool accepts at most {spec.maximum} files."
         elif problem:
             hint = problem
+        elif spec.id == "image.compress":
+            hint = f"Keeps the image format ({COMPRESSION_FORMAT_LABEL}). Choose Convert for other formats. Originals are kept."
         elif spec.id == "pdf.lock":
             hint = "Creates a protected copy; keep the password somewhere safe. The original is kept."
         elif spec.id == "pdf.unlock":

@@ -5,6 +5,7 @@ import re
 from functools import cached_property
 from shutil import which
 from . import __version__, HOST_PROTOCOL
+from .image_formats import COMPRESSIBLE_IMAGES
 
 PROTOCOL = 1
 
@@ -111,7 +112,6 @@ class Tool:
 
 
 IMAGES = ("png", "jpg", "jpeg", "webp", "avif", "heic", "bmp", "tiff", "ppm", "gif")
-COMPRESSIBLE_IMAGES = ("png", "jpg", "jpeg", "webp", "avif", "heic", "jxl")
 BARCODE_IMAGES = IMAGES + ("tif",)
 VIDEO = ("mp4", "m4v", "mkv", "webm", "mov", "avi", "ogv")
 AUDIO = VIDEO + ("wav", "flac", "mp3", "ogg", "m4a", "opus")

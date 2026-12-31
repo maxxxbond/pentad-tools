@@ -217,6 +217,25 @@ class Gui(unittest.TestCase):
             QTest.mouseClick(self.w.qr_button, Qt.MouseButton.LeftButton)
             opened.assert_called_once()
 
+    def test_compression_form_uses_owner_format_hint_without_guessing_path(self):
+        from unittest.mock import patch
+        from pentad_tools.image_formats import COMPRESSION_FORMAT_LABEL
+        source = self.root / "displayed-as.svg"
+        source.write_bytes(b"fixture")
+        with patch("pentad_tools.catalog.which", return_value="/fixture/backend"):
+            self.select("image.compress")
+            self.w.add_files([source])
+            self.assertIn(COMPRESSION_FORMAT_LABEL, self.w.state.text())
+            self.assertIn("Choose Convert", self.w.state.text())
+            # A displayed suffix is not authoritative: the worker resolves
+            # links, and may recognize extensionless content. No hidden file
+            # reads, format probe or new action is triggered by discovery.
+            self.assertTrue(self.w.run.isEnabled())
+            self.assertIsNone(self.w.job)
+            self.select("image.convert")
+            self.assertEqual(self.w.inputs.count(), 1)
+            self.assertTrue(self.w.run.isEnabled())
+
     def test_media_forms_caption_visibility_and_offline_model_hint(self):
         from unittest.mock import patch
         source=self.root/"synthetic.mp4"
