@@ -1,0 +1,5 @@
+# Pentad Tools and the tools inside Pentad
+
+The code for file operations was extracted unmodified from [maxxxbond/pentad at d919cbb](https://github.com/maxxxbond/pentad/tree/d919cbbad847f3a42c56f28c730b0ede15f529d0/tools). See [provenance](PROVENANCE.md). The regular Qt window and command line share the same operation catalog and launch the same isolated runner. The existing sidebar view imports `qs.features.sidebar` and shell services; copying it would not make a standalone program. Our Qt Widgets host needs only Qt Essentials. No Pentad configuration is consulted by the nine public operations.
+
+Only this standalone repository changes in this extraction. Until the shell points to a pinned standalone version, its old helper remains in the upstream repository. Do not fork feature development into both copies: next migrate the shell's caller to protocol v1, with parity checks and its current helper as a temporary compatibility fallback. Not all upstream operations are exposed yet; branded workflows, network translation and shell-dependent UI are outside this first cut.

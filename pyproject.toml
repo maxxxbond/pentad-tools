@@ -24,3 +24,4 @@ where = ["src"]
 
 [tool.setuptools.data-files]
 "share/applications" = ["share/applications/com.github.maxxxbond.PentadTools.desktop"]
+"share/icons/hicolor/scalable/apps" = ["share/icons/hicolor/scalable/apps/com.github.maxxxbond.PentadTools.svg"]
