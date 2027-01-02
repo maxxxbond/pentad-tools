@@ -15,8 +15,6 @@ Merge PDFs, shrink a picture, read the text out of a photo, turn a clip into a G
 [![Status: alpha](https://img.shields.io/badge/status-alpha-869677)](#install)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-869677)](#install)
 
-![Read text from image: a photo of a receipt goes in, nine words come out](docs/assets/tools-text.png)
-
 [What it does](#what-it-does) · [Install](#install) · [Use it in scripts](#use-it-in-scripts) · [The family](#the-pentad-family)
 
 If Tools saves you an upload to a stranger's website, a ⭐ helps other people find it.
@@ -44,11 +42,7 @@ Choose a tool, drop the files, press **Run**. The result appears next to the fir
 
 A missing program only turns off the jobs that use it. `pentad-tools list` shows what is there and what is missing. [Every job in detail](docs/JOBS.md) has the options and limits.
 
-<p align="center"><img src="docs/assets/tools-merge.png" alt="Merge PDFs with three files in the list" width="720"></p>
-
-Drag the files in the list to set the order before you merge PDFs. Nothing starts until you press Run, and Cancel stops the job. The window takes the colors of your desktop's Qt theme; the pictures here use a dark one.
-
-<p align="center"><img src="docs/assets/tools-qr.png" alt="Create QR code: a link, the Glacier theme and the finished code" width="720"></p>
+Drag the files in the list to set the order before you merge PDFs. Nothing starts until you press Run, and Cancel stops the job.
 
 **QR…** makes a code from a link or a text, in four ready styles or your own colors. Save it as PNG or SVG. [More about QR codes](docs/QR.md)
 
