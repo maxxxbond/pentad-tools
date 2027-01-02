@@ -24,3 +24,6 @@ where = ["src"]
 
 [tool.setuptools.data-files]
 "share/applications" = ["share/applications/com.github.maxxxbond.PentadTools.desktop"]
+
+[tool.setuptools.package-data]
+pentad_tools = ["assets/*.ttf", "assets/*.svg", "assets/*.json"]

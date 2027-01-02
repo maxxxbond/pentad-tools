@@ -21,9 +21,7 @@ third-party assets, data or adapted UI implementations:
   emoji-emojilib-MIT.txt — Emojilib word associations
   emoji-fflate-MIT.txt — fflate JavaScript decompression
   fluent-icons-MIT.txt — Microsoft Fluent System Icons
-  geist-OFL-1.1.txt — Geist fonts
   kokonutui-MIT.txt — Kokonut UI wheel picker motion reference
-  material-symbols-Apache-2.0.txt — Google Material Symbols
   simple-icons-CC0-1.0.txt — Simple Icons
   smoothui-MIT.txt — SmoothUI Scrubber reference
   tabler-icons-MIT.txt — Tabler Icons
@@ -31,7 +29,12 @@ third-party assets, data or adapted UI implementations:
 Full parent attribution and asset provenance:
 https://github.com/maxxxbond/pentad/tree/d919cbbad847f3a42c56f28c730b0ede15f529d0/docs/third-party
 
-The standalone wheel contains Python source and a desktop-entry file,
+The standalone wheel includes the unmodified Geist variable font (SIL OFL
+1.1, LICENSES/geist-OFL-1.1.txt) and selected Google Material Symbols
+Rounded SVGs (Apache-2.0, LICENSES/material-symbols-Apache-2.0.txt).
+See docs/third-party/README.md for sources and licensing.
+
+It contains Python source, theme roles and a desktop-entry file,
 without vendored Qt/PySide, codecs, FFmpeg, ImageMagick, Poppler,
 Tesseract or qpdf. Optional independently installed dependencies carry
 their own respective notices and licenses. No extra rights to those

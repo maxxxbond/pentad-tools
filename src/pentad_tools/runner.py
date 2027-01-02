@@ -2,8 +2,10 @@
 
 from pathlib import Path
 import json
+import re
 import signal
 import sys
+from urllib.parse import unquote, urlsplit
 
 # In -I script mode Python intentionally excludes the script directory; only add
 # the absolute, installed package root. Never import from the caller's cwd.
@@ -12,6 +14,13 @@ if not __package__:
 
 from pentad_tools.catalog import TOOLS
 from pentad_tools.engine import pentad_file_tool as engine
+
+
+def unique_fields(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("Duplicate request field")
+    return data
 
 
 def validate(data):
@@ -26,6 +35,17 @@ def validate(data):
         raise ValueError(
             f"{spec.label}: select {spec.minimum}–{spec.maximum} local files"
         )
+    # Reject ambiguous paths before the engine's URL parser can normalize them.
+    for uri in inputs:
+        if not isinstance(uri, str) or re.search(r"^ |[\x00-\x1f\x7f?#]|%(?![0-9a-fA-F]{2})", uri):
+            raise ValueError("Invalid file URI")
+        # Validate before dispatch: the vendored engine uses url2pathname,
+        # which behaves differently on malformed percent-encoded UTF-8 by Python version.
+        try:
+            uri.encode("utf-8", errors="strict")
+            unquote(urlsplit(uri).path, errors="strict")
+        except UnicodeError:
+            raise ValueError("Invalid UTF-8 file URI") from None
     options = data.get("options", {})
     if not isinstance(options, dict) or set(options) - (
         {spec.option} if spec.option else set()
@@ -48,7 +68,7 @@ def main():
         raw = sys.stdin.buffer.read(engine.MAX_REQUEST + 1)
         if len(raw) > engine.MAX_REQUEST:
             raise ValueError("Request is too large")
-        request = validate(json.loads(raw.decode("utf-8")))
+        request = validate(json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields))
         result = engine.execute(request)
     except engine.Cancelled:
         result = {"ok": False, "cancelled": True, "reason": "Canceled"}

@@ -94,6 +94,32 @@ class Contract(unittest.TestCase):
             ).encode()
         )
 
+    def test_ambiguous_file_uris_cannot_select_another_file(self):
+        sample = self.root / "sample"
+        sample.write_bytes(b"fixture")
+        literal = self.root / "name%xx"
+        literal.write_bytes(b"literal")
+        uri = sample.as_uri()
+        for value in (uri.replace("sample", "sam\tple"), " " + uri, uri + "?", uri + "#",
+                      literal.as_uri().replace("%25", "%")):
+            with self.subTest(value=value):
+                request = {"operation": "checksum", "inputs": [value]}
+                self.assertFalse(self.run_raw(json.dumps(request).encode())["ok"])
+        escaped = self.root / "tab\t%?#"
+        escaped.write_bytes(b"escaped")
+        self.assertTrue(self.job("checksum", [escaped])["ok"])
+
+    def test_non_utf8_uri_does_not_select_an_existing_file(self):
+        replacement = self.root / "bad\ufffd"
+        replacement.write_bytes(b"valid replacement")
+        with open(os.fsencode(self.root) + b"/bad\xff", "wb") as stream:
+            stream.write(b"non-UTF8 filename")
+        for suffix in ("bad%FF", "bad%C0%AF", "bad%ED%A0%80", "bad\udcff", "bad\ud800"):
+            with self.subTest(suffix=repr(suffix)):
+                result = self.run_raw(json.dumps({"operation":"checksum", "inputs":[self.root.as_uri()+"/"+suffix]}).encode())
+                self.assertFalse(result["ok"])
+        self.assertTrue(self.job("checksum", [replacement])["ok"])
+
     def test_bad_request_no_side_effect(self):
         for raw in [
             b"{}",
@@ -107,6 +133,29 @@ class Contract(unittest.TestCase):
                 self.assertFalse(self.run_raw(raw)["ok"])
         self.assertFalse(self.run_raw(b"{}", "2")["ok"])
         self.assertListEqual(list(self.root.glob(".pentad-tool-*")), [])
+
+    def test_cli_rejects_ambiguous_jobs_before_execution(self):
+        sample = self.root / "sample.txt"
+        sample.write_bytes(b"fixture")
+        inputs = json.dumps([sample.as_uri()])
+        body = '{"operation":"checksum","inputs":' + inputs
+        for fields in (
+            ',"operation":"checksum"',
+            ',"inputs":' + inputs,
+            ',"options":{"algorithm":"sha512","algorithm":"sha256"}',
+        ):
+            with self.subTest(fields=fields):
+                proc = subprocess.run(
+                    [sys.executable, "-m", "pentad_tools", "run", "--protocol", "1"],
+                    input=(body + fields + "}").encode(),
+                    env=self.env, capture_output=True, timeout=10,
+                )
+                self.assertEqual(proc.returncode, 1)
+                result = json.loads(proc.stdout)
+                self.assertIs(result["ok"], False)
+                self.assertNotIn("text", result)
+        self.assertTrue(self.job("checksum", [sample])["ok"])
+        self.assertEqual(sample.read_bytes(), b"fixture")
 
     def test_discovery_no_gui_or_desktop(self):
         cmd = [sys.executable, "-m", "pentad_tools", "list"]

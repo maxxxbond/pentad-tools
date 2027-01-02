@@ -14,7 +14,11 @@ For command line only, install `.` instead of `.[gui]` (no Python runtime depend
 
 ## Tools
 
-Select a tool, drop files or choose **Add files**, set an option and press **Run**. Reorder inputs by dragging them within the list before merging PDFs. Work only starts on Run. Escape or closing the chooser does not submit a job. Cancel stops the isolated helper; generated files are placed alongside the first selected input and existing files are not overwritten. Checksum only reads. Open output folder only opens a file-manager window on request.
+Choose files, drop them on the open panel, or search for a tool. Dropping on a tile selects a preset. Review the ordered inputs, action and options, then press the action button or **Ctrl+Enter**. Only this explicit step runs the helper. Small local raster previews can appear before you run anything. There is no global drop listener.
+
+Drag files within the list or use **Alt+Up/Down** to reorder. **Delete** removes selected inputs from the list. **Escape** clears a search, returns to the catalog or requests cancellation of a running job. **Show in folder** asks the desktop to reveal the output directory. New files go beside the first input and never overwrite existing files. Checksum, OCR and PDF text extraction return text.
+
+[Panel guide](docs/PANEL.md) covers the nine supported operations, desktop differences and keyboard controls.
 
 | Operation | Additional local programs |
 |---|---|
