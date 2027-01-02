@@ -79,6 +79,19 @@ class Choose(unittest.TestCase):
         self.assertEqual(self.pick({**wayland, "QT_QPA_PLATFORM": "wayland"}, x11=True), ("", "wayland"))
 
 
+class LayerLibrary(unittest.TestCase):
+    def test_only_the_qt_it_was_built_for(self):
+        with tempfile.TemporaryDirectory() as folder:
+            library = Path(folder) / "libLayerShellQtInterface.so.6.6.4"
+            library.touch()
+            self.assertFalse(surface.built_for(library, "6.10.2"))
+            (Path(folder) / "libQt6Core.so.6.10.2").touch()
+            (Path(folder) / "libQt6Core.so.6").symlink_to("libQt6Core.so.6.10.2")
+            self.assertTrue(surface.built_for(library, "6.10.2"))
+            self.assertTrue(surface.built_for(library, "6.10.3"))
+            self.assertFalse(surface.built_for(library, "6.12.1"))
+
+
 class Panel(Sandbox):
     def setUp(self):
         super().setUp()

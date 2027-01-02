@@ -49,12 +49,38 @@ def advertises(name):
     return name in found
 
 
+def built_for(library, version):
+    """Whether a library of the distribution was built for this Qt, as far as the files tell.
+
+    Not every distribution puts the Qt version into the symbols, so the loader can accept
+    a library that then crashes. Next to it lies the Qt it was built for."""
+    beside = (library.parent / "libQt6Core.so.6").resolve().name.partition(".so.")[2]
+    return beside.split(".")[:2] == version.split(".")[:2]
+
+
+def own_qt():
+    """PySide6 from PyPI brings its own Qt; the one of a distribution uses the system's."""
+    import PySide6
+    from PySide6.QtCore import QLibraryInfo
+
+    libraries = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.LibrariesPath)).resolve()
+    return Path(PySide6.__file__).resolve().parent in libraries.parents
+
+
+def loaded_from(name):
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        path = line.partition("/")[2]
+        if path.rpartition("/")[2].startswith(name):
+            return Path("/" + path)
+    return None
+
+
 def layer_library():
-    """LayerShellQt, if it fits the Qt already loaded. The loader checks the versions."""
+    """LayerShellQt, if it fits the Qt already loaded."""
     global _library
     if _library is not None:
         return _library
-    from PySide6.QtCore import QLibraryInfo
+    from PySide6.QtCore import QLibraryInfo, qVersion
     import PySide6.QtGui  # noqa: F401  Qt's own libraries have to be there first.
 
     try:
@@ -62,6 +88,10 @@ def layer_library():
         if client.is_file():
             ctypes.CDLL(str(client), mode=ctypes.RTLD_GLOBAL)
         lib = ctypes.CDLL("libLayerShellQtInterface.so.6")
+        if own_qt():
+            path = loaded_from("libLayerShellQtInterface.so")
+            if not path or not built_for(path, qVersion()):
+                return None
         prefix = "_ZN12LayerShellQt6Window"
         calls = {
             "get": (prefix + "3getEP7QWindow", ctypes.c_void_p),
