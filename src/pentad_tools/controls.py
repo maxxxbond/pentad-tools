@@ -73,28 +73,37 @@ def choices_for(spec, field):
             for value in (*known, *(v for v in field.choices if v not in known))]
 
 
-def popup(anchor, name, items, current, chosen):
-    """The panel's one menu: exclusive choices over the control that opened it."""
+def popup(anchor, name, sections):
+    """The panel's one menu: exclusive choices, in titled sections when there are several."""
     window = anchor.window()
     menu = QMenu(anchor)
     menu.setAccessibleName(name)
     menu.setFont(font())
+    menu.setWindowFlags(menu.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+    menu.setAttribute(Qt.WA_TranslucentBackground)
     palette = menu.palette()
     for role, token in ((QPalette.WindowText, "text"), (QPalette.Text, "text"),
-                        (QPalette.Window, "surfaceRaised"), (QPalette.Base, "surfaceRaised"),
+                        (QPalette.Window, "surfaceOverlay"), (QPalette.Base, "surfaceOverlay"),
                         (QPalette.Highlight, "surfaceOverlay"), (QPalette.HighlightedText, "text")):
         palette.setColor(role, QColor(window.colors[token]))
     menu.setPalette(palette)
-    group = QActionGroup(menu)
-    group.setExclusive(True)
-    for value, text in items:
-        action = menu.addAction(text)
-        action.setCheckable(True)
-        group.addAction(action)
-        action.setChecked(value == current)
-        action.triggered.connect(lambda _checked, v=value: chosen(v))
+    for title, items, current, chosen in sections:
+        if title:
+            if not menu.isEmpty():
+                menu.addSeparator()
+            menu.addAction(title).setEnabled(False)
+        group = QActionGroup(menu)
+        group.setExclusive(True)
+        for value, text in items:
+            action = menu.addAction(text)
+            action.setCheckable(True)
+            group.addAction(action)
+            action.setChecked(value == current)
+            action.triggered.connect(lambda _checked, v=value, use=chosen: use(v))
     menu.aboutToHide.connect(menu.deleteLater)
-    menu.popup(anchor.mapToGlobal(QPoint(0, -menu.sizeHint().height())))
+    size = menu.sizeHint()
+    # Above the control, and not past the right edge of the window it belongs to.
+    menu.popup(anchor.mapToGlobal(QPoint(min(0, anchor.width() - size.width()), -size.height() - 4)))
     return menu
 
 
@@ -239,7 +248,7 @@ class MenuChoice(Button):
         self.setCurrentText(self.value)
 
     def open(self):
-        popup(self, self.name, self.items, self.value, self.setCurrentText)
+        popup(self, self.name, [("", self.items, self.value, self.setCurrentText)])
 
     def currentText(self):
         return self.value

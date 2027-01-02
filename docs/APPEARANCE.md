@@ -4,7 +4,7 @@ The window uses Pentad's design: Geist, Material Symbols, a 4 px grid, capsule c
 
 ## Modes
 
-The button beside the search opens four modes. They apply until the window closes.
+The button beside the search opens the settings. Appearance has four modes, and Tools remembers the one you choose in `~/.config/pentad-tools/settings.json`.
 
 | Mode | Colors |
 | --- | --- |

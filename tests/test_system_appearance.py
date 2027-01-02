@@ -123,9 +123,9 @@ class RealWindowAppearance(unittest.TestCase):
         QTest.mouseClick(self.w.catalog.theme,Qt.LeftButton);QTest.qWait(20)
         menu=self.w.findChild(QMenu)
         self.assertIsNotNone(menu)
-        self.assertEqual([x.text() for x in menu.actions()],['System','Light','Dark','High contrast'])
-        self.assertTrue(menu.actions()[0].isChecked())
-        menu.actions()[3].trigger()
+        self.assertEqual([x.text() for x in menu.actions()],["Appearance","System","Light","Dark","High contrast","","Open Tools as","Side panel","Window"])
+        self.assertTrue(menu.actions()[1].isChecked())
+        menu.actions()[4].trigger()
         self.assertEqual(self.w.appearance.mode,'contrast'); self.assertTrue(self.w.appearance.current.high_contrast)
         menu.hide()
 

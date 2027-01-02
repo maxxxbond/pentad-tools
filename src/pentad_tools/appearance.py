@@ -305,8 +305,10 @@ def stylesheet(c,d=DEFAULT_DENSITY):
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
         QToolTip { color: %(text)s; background: %(surfaceOverlay)s; padding: 6px; }
-        QMenu { color: %(text)s; background: %(surfaceRaised)s; padding: 4px; }
-        QMenu::item { padding: 8px 18px; border-radius: 6px; }
-        QMenu::item:selected { background: %(surfaceOverlay)s; color: %(text)s; }
+        QMenu { color: %(text)s; background: %(surfaceOverlay)s; padding: 6px; border-radius: 16px; }
+        QMenu::separator { height: 8px; background: transparent; }
+        QMenu::item { padding: 8px 18px; border-radius: 10px; }
+        QMenu::item:selected { background: %(layerSelected)s; color: %(text)s; }
+        QMenu::item:disabled { color: %(textMuted)s; background: transparent; }
         QMenu::indicator { width: 14px; height: 14px; }
     """ % {**c,"inner":d.inner,"searchPadding":d.inner+4,"listRow":d.list_row}

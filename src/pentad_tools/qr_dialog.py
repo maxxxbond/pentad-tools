@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QProcess, QTimer, Qt
+from PySide6.QtCore import QByteArray, QProcess, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
@@ -68,8 +68,12 @@ class Ink(TextField):
 
 
 class QrDialog(QDialog):
-    def __init__(self, parent=None):
+    closed = Signal()
+
+    def __init__(self, parent=None, embedded=False):
         super().__init__(parent)
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
         self.setWindowTitle("Create QR code")
         self.resize(390, 680)
         self.setMinimumSize(310, 340)
@@ -98,6 +102,13 @@ class QrDialog(QDialog):
         self.themes = theme_catalog()
         outer = box(self)
         outer.setContentsMargins(16, 16, 16, 16)
+        if embedded:
+            outer.setContentsMargins(12, 12, 12, 12)
+            head = box(gap=8, horizontal=True)
+            head.addWidget(Button("Back to tools", self.close, "icon", "arrow-back"))
+            head.addWidget(label("QR code", "heading"), 1)
+            head.addWidget(Button("Close", parent.overlay.leave, "icon", "close"))
+            outer.addLayout(head)
         area, layout = scroll()
         layout.setSpacing(12)
         outer.addWidget(area, 1)
@@ -184,7 +195,8 @@ class QrDialog(QDialog):
 
     def apply_theme(self, state):
         self.colors = state.roles
-        self.setStyleSheet(stylesheet(self.colors))
+        self.setStyleSheet(stylesheet(self.colors) + (
+            "" if self.isWindow() else "QDialog#tools { background: transparent; }"))
         self.update()
 
     def waiting(self, shown):
@@ -368,6 +380,7 @@ class QrDialog(QDialog):
             if self.own_appearance:
                 self.appearance.close()
             event.accept()
+            self.closed.emit()
 
     def reject(self):
         self.close()

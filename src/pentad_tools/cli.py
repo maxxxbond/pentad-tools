@@ -35,6 +35,11 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command")
     ui = sub.add_parser("gui", help="Open the desktop application")
+    place = ui.add_mutually_exclusive_group()
+    place.add_argument("--panel", dest="place", action="store_const", const="panel",
+                       help="Slide out of the left edge, whatever the setting says")
+    place.add_argument("--window", dest="place", action="store_const", const="window",
+                       help="Open an ordinary window, whatever the setting says")
     ui.add_argument("files", nargs="*")
     sub.add_parser(
         "list", help="Print the v1 operations and runtime availability as JSON"
@@ -57,6 +62,14 @@ def main(argv=None):
     if args.command == "run":
         cmd = runner_argv(args.protocol)
         os.execv(cmd[0], cmd)
+    place = getattr(args, "place", None)
+    files = getattr(args, "files", [])
+    from . import instance, settings
+
+    asked = os.environ.get("QT_QPA_PLATFORM")
+
+    if (place or settings.load()["open"]) == "panel" and instance.send(files):
+        return 0
     try:
         from .gui import launch
     except ModuleNotFoundError as e:
@@ -67,4 +80,12 @@ def main(argv=None):
             file=sys.stderr,
         )
         return 2
-    return launch(getattr(args, "files", []))
+    done = launch(files, place)
+    if isinstance(done, int):
+        return done
+    # A surface cannot change its role, and Qt not its platform: start afresh.
+    place, files = done
+    if os.environ.get("QT_QPA_PLATFORM") != asked:
+        os.environ.pop("QT_QPA_PLATFORM", None) if asked is None else os.environ.update(QT_QPA_PLATFORM=asked)
+    os.execv(sys.executable, [sys.executable, *(["-P"] if sys.version_info >= (3, 11) else []),
+                              "-m", "pentad_tools", "gui", "--" + place, "--", *files])

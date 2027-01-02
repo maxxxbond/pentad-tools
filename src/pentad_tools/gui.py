@@ -2,13 +2,14 @@
 
 from collections import Counter
 import json
+import sys
 from pathlib import Path
 from urllib.parse import unquote
 from PySide6.QtCore import QEvent, QProcess, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QListWidget, QListWidgetItem,
-    QMainWindow, QPlainTextEdit, QProgressBar, QWidget,
+    QMainWindow, QPlainTextEdit, QProgressBar, QStyle, QWidget,
 )
 from .appearance import Button, Stage, font, glyph, stylesheet, thumbnail
 from .catalog import TOOLS, validate_options
@@ -19,12 +20,14 @@ from .qt_density import capture_native_style
 from .density import DEFAULT as DEFAULT_DENSITY
 from .theme import MODE_LABELS, MODES as APPEARANCE_MODES
 from .cli import runner_argv
+from .settings import PLACE_LABELS, PLACES, load, save
 from .panel import QR, Catalog, Dial, MODES, box, fits, group_for, label, plausible, scroll
 
 # The window may hold files for switching tools, but never more than the
 # largest batch any visible operation can accept.
 MAX_GUI_INPUTS = max(spec.maximum for spec in TOOLS.values() if spec.gui)
 PANEL_WIDTH = 560
+PANEL_MARGIN = 12
 
 
 def local_drop(mime):
@@ -66,9 +69,14 @@ class Inputs(QListWidget):
 
 class Window(QMainWindow):
     finished = Signal(dict)
+    reopen = Signal(str)
 
-    def __init__(self, paths=()):
+    def __init__(self, paths=(), choices=None):
         super().__init__()
+        # Without saved choices, as in a test, nothing is written to disk.
+        self.choices = choices
+        self.overlay = None
+        self.code = None
         self.density=DEFAULT_DENSITY
         self._density_updates=0
         self._density_screen_handle=None
@@ -102,6 +110,9 @@ class Window(QMainWindow):
         head.addWidget(self.back)
         self.title = label(role="heading")
         head.addWidget(self.title, 1)
+        self.leave = Button("Close", self.close, "icon", "close")
+        self.leave.hide()
+        head.addWidget(self.leave)
         layout.addWidget(self.header)
 
         self.selection = QWidget()
@@ -125,7 +136,7 @@ class Window(QMainWindow):
         self.notice = label(role="error")
         self.notice.hide()
         layout.addWidget(self.notice)
-        self.catalog = Catalog(self.choose, self.pick, self.toggle_theme)
+        self.catalog = Catalog(self.choose, self.pick, self.open_settings)
         layout.addWidget(self.catalog, 1)
         self.editor, content = scroll()
         self.content_layout=content
@@ -178,7 +189,7 @@ class Window(QMainWindow):
                           ("Alt+Down", lambda: self.move_current(1))):
             shortcut = QShortcut(QKeySequence(key), self.inputs, activated=slot)
             shortcut.setContext(Qt.WidgetShortcut)
-        self.appearance = SystemAppearance(parent=self)
+        self.appearance = SystemAppearance((choices or {}).get("appearance", "system"), parent=self)
         self.appearance.changed.connect(self.apply_theme)
         self.appearance.densityChanged.connect(self.apply_density)
         self.apply_density(self.appearance.density)
@@ -207,14 +218,45 @@ class Window(QMainWindow):
     def create_qr(self):
         from .qr_dialog import QrDialog
 
+        if self.overlay:
+            # The code takes the panel's place, and no second window opens.
+            self.code = QrDialog(self, embedded=True)
+            self.code.closed.connect(self.end_qr)
+            self.page.hide()
+            self.code.setGeometry(self.rect())
+            self.code.show()
+            self.code.source.setFocus(Qt.FocusReason.OtherFocusReason)
+            return
         dialog = QrDialog(self)
         try:
             dialog.exec()
         finally:
             dialog.deleteLater()
 
+    def end_qr(self):
+        if self.code is not None:
+            code, self.code = self.code, None
+            code.deleteLater()
+            self.page.show()
+            self.catalog.search.setFocus()
+
+    def embed(self, overlay):
+        """Become the content of the side panel, which draws the surface itself."""
+        self.overlay = overlay
+        self.leave.clicked.disconnect()
+        self.leave.clicked.connect(overlay.leave)
+        self.leave.show()
+        self.apply_theme(self.appearance.current)
+        self.refresh()
+
+    def margin(self):
+        # The side panel keeps one margin, so its title stays put between tools.
+        return PANEL_MARGIN if self.overlay else self.density.editor if self.operation else self.density.outer
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if self.code is not None:
+            self.code.setGeometry(self.rect())
         self.fit_preview()
 
     def fit_preview(self):
@@ -230,7 +272,7 @@ class Window(QMainWindow):
 
     def showEvent(self,event):
         super().showEvent(event)
-        handle=self.windowHandle()
+        handle=self.window().windowHandle()
         if handle is not None and handle is not self._density_screen_handle and hasattr(self,'appearance'):
             if self._density_screen_handle is not None:
                 try:self._density_screen_handle.screenChanged.disconnect(self.appearance.geometry_changed)
@@ -252,7 +294,7 @@ class Window(QMainWindow):
         if d==self.density:return
         before=self.density
         self.density=d;self._density_updates+=1
-        pad=d.editor if self.operation else d.outer
+        pad=self.margin()
         self.page.layout().setContentsMargins(pad,pad,pad,pad)
         self.page.layout().setSpacing(d.gap_y)
         self.head_layout.setSpacing(d.gap_x)
@@ -274,15 +316,19 @@ class Window(QMainWindow):
 
     def use_theme(self, name):
         self.appearance.set_mode(name)
+        if self.choices is not None:
+            save(appearance=name)
 
     def apply_theme(self, state):
         self.colors = state.roles
         self.dark = state.scheme == "dark"
-        self.catalog.theme.symbol = "light-mode" if self.dark else "dark-mode"
-        hint = f"Appearance: {MODE_LABELS[state.mode]} ({state.scheme}{', high contrast' if state.high_contrast else ''})"
+        hint = f"Settings. Appearance: {MODE_LABELS[state.mode]} ({state.scheme}{', high contrast' if state.high_contrast else ''})"
         self.catalog.theme.setAccessibleName(hint)
         self.catalog.theme.setToolTip(hint)
-        self.setStyleSheet(stylesheet(self.colors))
+        self.setStyleSheet(stylesheet(self.colors) + (
+            "QMainWindow#tools, QDialog#tools { background: transparent; }" if self.overlay else ""))
+        if self.overlay:
+            self.overlay.update()
         # Keep raster previews intact while repainting theme-owned file glyphs.
         for i in range(self.inputs.count()):
             item = self.inputs.item(i)
@@ -290,11 +336,19 @@ class Window(QMainWindow):
                 item.setIcon(QIcon(QPixmap.fromImage(glyph("input", self.colors["textMuted"], 20))))
         self.update()
 
-    def toggle_theme(self):
-        # One compact affordance, explicit modes; no new persistent controls.
-        popup(self.catalog.theme, "Appearance mode",
-              [(mode, MODE_LABELS[mode]) for mode in APPEARANCE_MODES],
-              self.appearance.mode, self.use_theme)
+    def open_settings(self):
+        popup(self.catalog.theme, "Settings", [
+            ("Appearance", [(mode, MODE_LABELS[mode]) for mode in APPEARANCE_MODES],
+             self.appearance.mode, self.use_theme),
+            ("Open Tools as", [(place, PLACE_LABELS[place]) for place in PLACES],
+             "panel" if self.overlay else "window", self.open_as),
+        ])
+
+    def open_as(self, place):
+        if self.choices is not None:
+            save(open=place)
+        if place != ("panel" if self.overlay else "window") and not self.job:
+            self.reopen.emit(place)
 
     def find(self):
         if not self.job:
@@ -309,6 +363,8 @@ class Window(QMainWindow):
             self.stop()
         elif self.operation:
             self.go_back()
+        elif self.overlay and self.catalog.section == "All" and not self.catalog.search.text():
+            self.overlay.leave()
         else:
             self.catalog.filter("All")
 
@@ -378,10 +434,11 @@ class Window(QMainWindow):
         paths = self.paths()
         count = len(paths)
         editing = bool(self.operation)
-        pad = self.density.editor if editing else self.density.outer
+        pad = self.margin()
         self.page.layout().setContentsMargins(pad, pad, pad, pad)
         self.catalog.setVisible(not editing)
-        self.header.setVisible(editing)
+        self.header.setVisible(editing or bool(self.overlay))
+        self.back.setVisible(editing)
         self.editor.setVisible(editing)
         self.foot.setVisible(editing)
         self.run.setVisible(editing and not self.job)
@@ -393,6 +450,7 @@ class Window(QMainWindow):
             self.fit_preview()
             self.update_buttons()
             self.stage.display(None, "input", "")
+            self.title.setText("Tools")
             self.catalog.paths = paths
             self.catalog.filter("All")
             return
@@ -736,12 +794,33 @@ class Window(QMainWindow):
             super().closeEvent(event)
 
 
-def launch(files):
+def launch(files, place=None):
+    """Open Tools. Returns the exit code, or what to open instead and its files."""
+    from . import surface
+
+    choices = load()
+    kind = surface.choose() if (place or choices["open"]) == "panel" else ""
     app = QApplication.instance() or QApplication(["pentad-tools"])
+    # Some desktops switch animations off. Qt reports that as a duration of zero.
+    still = app.style().styleHint(QStyle.SH_Widget_Animation_Duration) == 0
     capture_native_style(app)
     app.setStyle("Fusion")
     app.setApplicationName("Pentad Tools")
     app.setDesktopFileName("com.github.maxxxbond.PentadTools")
-    w = Window(files)
-    w.show()
-    return app.exec()
+    w = Window(files, choices)
+    instead = []
+    if kind:
+        from .overlay import SLIDE, Overlay
+
+        overlay = Overlay(w, kind, 0 if still else SLIDE)
+        app.setQuitOnLastWindowClosed(False)
+        if not overlay.open():
+            print("The side panel could not open here.", file=sys.stderr)
+            return "window", files
+        overlay.listen()
+        w.reopen.connect(lambda place: (instead.append(place), overlay.close()))
+    else:
+        w.show()
+        w.reopen.connect(lambda place: (instead.append(place), w.close()))
+    code = app.exec()
+    return (instead[0], [str(path) for path in w.paths()]) if instead else code

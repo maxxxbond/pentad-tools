@@ -61,3 +61,9 @@ The installed prior and optimized wheels produced identical results on randomize
 - Offscreen tests: 135 ran with PySide6 6.12.1. Three fail in this container with and without this change: one TAR rejection test and two CLI import tests. Tests that need ImageMagick, which is absent there, were skipped.
 - Merge, OCR, video to GIF, PDF passwords, ZIP both ways, barcode reading and QR export ran through the window with real programs. Light, dark and high contrast were looked at in 390 x 760 and 320 x 420 windows.
 - Not checked: a native GNOME or KDE session with this window, a screen reader, and mixed display scales.
+
+## Left panel (2027-01-02)
+- `gui` opens a panel that slides out of the left edge; the ordinary window is a setting. The catalog, the protocol and the other commands did not change.
+- Offscreen tests: 147 ran with PySide6 6.12.1. The same three fail as in the section above.
+- Looked at in headless Sway with PySide6 6.12 and LayerShellQt 6.8.4: it opens above a tiled window without moving it, takes the keyboard, searches, goes back and closes with Escape, applies a theme, changes to the window and remembers it. A second launch adds files or closes the panel. The borderless window was looked at on X11 with Openbox.
+- Not checked: Hyprland, KDE and GNOME sessions, files dragged onto the panel from another program, several displays.

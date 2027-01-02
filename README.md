@@ -7,7 +7,7 @@
 </picture>
 </h1>
 
-**Small file jobs, one small window.**
+**Small file jobs, one small panel.**
 
 Merge PDFs, shrink a picture, read the text out of a photo, turn a clip into a GIF.<br>Everything runs on your computer, and your files stay where they are.
 
@@ -15,7 +15,7 @@ Merge PDFs, shrink a picture, read the text out of a photo, turn a clip into a G
 [![Status: alpha](https://img.shields.io/badge/status-alpha-869677)](#install)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-869677)](#install)
 
-![Pentad Tools: the list of tools, a clip turned into a GIF, and the subtitle options](docs/assets/tools.png)
+![Pentad Tools at the left edge of the screen: the list of tools, and a clip turned into a GIF](docs/assets/tools.png)
 
 [What it does](#what-it-does) · [Install](#install) · [Use it in scripts](#use-it-in-scripts) · [The family](#the-pentad-family)
 
@@ -46,11 +46,25 @@ A missing program only turns off the jobs that use it. `pentad-tools list` shows
 
 Drag the files in the list to set the order before you merge PDFs. Nothing starts until you press the button, and Cancel stops the job.
 
-<p align="center"><img src="docs/assets/tools-qr.png" alt="The same link as a QR code in two styles, in the dark and the light window" width="720"></p>
+<p align="center"><img src="docs/assets/tools-qr.png" alt="A link in the panel and its finished QR code in the Glacier style" width="720"></p>
 
 **QR code** makes a code from a link or a text, in four ready styles or your own colors. Save it as PNG or SVG. [More about QR codes](docs/QR.md)
 
-The window follows your desktop: light or dark, its accent color, its contrast. You can also fix the mode by hand. [The window](docs/PANEL.md) · [Appearance](docs/APPEARANCE.md)
+Tools slides out of the left edge of the screen, above your windows, and goes back when you are done. Give `pentad-tools gui` a key: it opens the panel and closes it.
+
+```lua
+-- Hyprland, hyprland.lua
+hl.bind("SUPER + T", hl.dsp.exec_cmd("pentad-tools gui"))
+```
+
+```conf
+# Sway
+bindsym $mod+t exec pentad-tools gui
+```
+
+An ordinary window is in the settings, for those who like one better. [The panel](docs/PANEL.md)
+
+It follows your desktop: light or dark, its accent color, its contrast. You can also fix the mode by hand. · [Appearance](docs/APPEARANCE.md)
 
 It needs no Pentad, no Hyprland, no online service and nothing running in the background.
 
@@ -93,7 +107,7 @@ The answer is JSON too. See [the protocol](docs/PROTOCOL.md).
 
 - [Ring](https://github.com/maxxxbond/pentad-ring): Your own actions in a round menu under the pointer.
 - [Capture](https://github.com/maxxxbond/pentad-capture): A screenshot editor.
-- **Tools**: Small jobs on files, in a window or from a script.
+- **Tools**: Small jobs on files, in a side panel or from a script.
 - [Download](https://github.com/maxxxbond/pentad-downloader): Saves what a link points at. An extension for Pentad.
 - [Greeter](https://github.com/maxxxbond/pentad-greeter): A login screen for greetd. Experimental.
 - [Core](https://github.com/maxxxbond/pentad-core): The contracts the apps share. For developers.

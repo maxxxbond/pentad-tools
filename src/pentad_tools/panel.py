@@ -254,7 +254,7 @@ class Catalog(QWidget):
         self.search.returnPressed.connect(self.launch)
         self.search.escape.connect(lambda: self.filter("All"))
         foot.addWidget(self.search, 1)
-        self.theme = Button("Appearance", theme, "icon", "light-mode")
+        self.theme = Button("Settings", theme, "icon", "tune")
         foot.addWidget(self.theme)
         self.previewing = False
         self.paths = []

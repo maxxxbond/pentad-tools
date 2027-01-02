@@ -6,4 +6,9 @@ Exec=pentad-tools gui %F
 Icon=com.github.maxxxbond.PentadTools
 Terminal=false
 Categories=Utility;Graphics;
-StartupNotify=true
+StartupNotify=false
+Actions=window;
+
+[Desktop Action window]
+Name=Open as a Window
+Exec=pentad-tools gui --window %F

@@ -13,7 +13,7 @@ The standalone host uses the [Pentad 0.5.1 assets](https://github.com/maxxxbond/
 
 | Group | Included symbols |
 |---|---|
-| [tools](https://github.com/maxxxbond/pentad/blob/1fb7c1ba1ad1225d9d7249e284351447eb464382/quickshell/assets/icons/material/tools/sources.json) | aspect-ratio, audio-file, call-merge, call-split, compress, content-cut, delete, fingerprint, folder-open, folder-zip, gif-box, image, input, location-off, lock, lock-open, movie, picture-as-pdf, qr-code-2, rotate-right, short-text, space-bar, swap-horiz, text-snippet, unarchive |
-| [media](https://github.com/maxxxbond/pentad/blob/1fb7c1ba1ad1225d9d7249e284351447eb464382/quickshell/assets/icons/material/media/sources.json) | arrow-back, arrow-forward, search |
+| [tools](https://github.com/maxxxbond/pentad/blob/1fb7c1ba1ad1225d9d7249e284351447eb464382/quickshell/assets/icons/material/tools/sources.json) | aspect-ratio, audio-file, call-merge, call-split, compress, content-cut, delete, fingerprint, folder-open, folder-zip, gif-box, image, input, location-off, lock, lock-open, movie, picture-as-pdf, qr-code-2, rotate-right, short-text, space-bar, swap-horiz, text-snippet, tune, unarchive |
+| [media](https://github.com/maxxxbond/pentad/blob/1fb7c1ba1ad1225d9d7249e284351447eb464382/quickshell/assets/icons/material/media/sources.json) | arrow-back, arrow-forward, close, search |
 | [controls](https://github.com/maxxxbond/pentad/blob/1fb7c1ba1ad1225d9d7249e284351447eb464382/quickshell/assets/icons/material/controls/sources.json) | check, dark-mode, light-mode |
 | [top level](https://github.com/maxxxbond/pentad/tree/main/quickshell/assets/icons/material) | chevron-right, ocr |
