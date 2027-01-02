@@ -7,9 +7,9 @@
 </picture>
 </h1>
 
-**Small file jobs, one small panel.**
+**Your file tools, in one panel.**
 
-Merge PDFs, shrink a picture, read the text out of a photo, turn a clip into a GIF.<br>Everything runs on your computer, and your files stay where they are.
+Merge PDFs, shrink a picture, read the text out of a photo, turn a clip into a GIF.<br>Add more with extensions, and save the steps as a workflow.
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-869677)](LICENSE)
 [![Status: alpha](https://img.shields.io/badge/status-alpha-869677)](#install)
@@ -72,7 +72,7 @@ An ordinary window is in the settings, for those who like one better. [The panel
 
 It follows your desktop: light or dark, its accent color, its contrast. You can also fix the mode by hand. · [Appearance](docs/APPEARANCE.md)
 
-It needs no Pentad, no Hyprland, no online service and nothing running in the background.
+The built-in tools work on your computer and send nothing anywhere. Tools needs no Pentad, no Hyprland and nothing running in the background.
 
 ## Install
 
@@ -113,8 +113,8 @@ The answer is JSON too. See [the protocol](docs/PROTOCOL.md).
 
 - [Ring](https://github.com/maxxxbond/pentad-ring): Your own actions in a round menu under the pointer.
 - [Capture](https://github.com/maxxxbond/pentad-capture): A screenshot editor.
-- **Tools**: Small jobs on files, in a side panel or from a script.
-- [Download](https://github.com/maxxxbond/pentad-downloader): Saves what a link points at. An extension for Pentad.
+- **Tools**: Your file tools, in a side panel or from a script.
+- [Download](https://github.com/maxxxbond/pentad-downloader): Saves what a link points at. An extension for Pentad and Tools.
 - [Greeter](https://github.com/maxxxbond/pentad-greeter): A login screen for greetd. Experimental.
 - [Core](https://github.com/maxxxbond/pentad-core): The contracts the apps share. For developers.
 
