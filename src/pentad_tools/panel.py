@@ -70,14 +70,37 @@ PRESETS = (
     ("Shrink a PDF", "pdf.compress", "ebook"), ("Fit for chat", "media.fit", "10"),
     ("Unpack", "archive.extract", ""), ("Pack to ZIP", "archive.create", "zip"),
 )
-KNOWN = {extension for spec in TOOLS.values() for extension in spec.extensions}
+MANAGE = "extensions.manage"
+OTHERS = "Extensions"
+
+
+def groups():
+    """The built-in tools, then one tool for each extension that is switched on."""
+    others = {}
+    for spec in TOOLS.values():
+        if "/" in spec.id:
+            others.setdefault(spec.extension, []).append(spec)
+    found, taken = list(GROUPS), {group[0] for group in GROUPS} | {OTHERS}
+    for owner, specs in others.items():
+        name = specs[0].name if specs[0].name not in taken else f"{specs[0].name} ({owner})"
+        taken.add(name)
+        detail = specs[0].purpose if len(specs) == 1 else ", ".join(spec.label for spec in specs)
+        found.append((name, OTHERS, detail, specs[0].symbol, tuple(spec.id for spec in specs)))
+    return found
 
 
 def group_for(op):
-    return next(group for group in GROUPS if op in group[-1])
+    return next(group for group in groups() if op in group[-1])
+
+
+def mode_for(op):
+    spec = TOOLS[op]
+    return (spec.label, spec.symbol, spec.verb) if "/" in op else MODES[op]
 
 
 def matches(spec, paths):
+    if spec.text and paths:
+        return False
     return not spec.extensions or all(path.suffix.lower()[1:] in spec.extensions for path in paths)
 
 
@@ -88,8 +111,15 @@ def fits(spec, paths):
 def plausible(spec, paths):
     """A name proves little: the worker follows links and recognizes contents.
     Only refuse files whose extension clearly belongs to another action."""
+    if spec.text:
+        return not paths
+    if "/" in spec.id:
+        # An extension is strict about names, also about ones with two parts such as .tar.gz.
+        return not spec.extensions or all(
+            path.name.lower().endswith(tuple("." + name for name in spec.extensions)) for path in paths)
+    known = {extension for tool in TOOLS.values() if "/" not in tool.id for extension in tool.extensions}
     return not spec.extensions or all(
-        (ext := path.suffix.lower()[1:]) in spec.extensions or ext not in KNOWN for path in paths)
+        (ext := path.suffix.lower()[1:]) in spec.extensions or ext not in known for path in paths)
 
 
 def label(text="", role="caption"):
@@ -222,19 +252,7 @@ class Catalog(QWidget):
             tile = Button("", lambda index=i: self.activate_tile(index), "tile")
             grid.addWidget(tile, i//2, i%2)
             self.tiles.append(tile)
-        self.headings, self.rows = {}, {}
-        for name, section, detail, symbol, ops in GROUPS:
-            if section not in self.headings:
-                heading = label(section)
-                heading.setIndent(14)
-                heading.setFixedHeight(28)
-                self.headings[section] = heading
-                content.addWidget(heading)
-            row = Button(name, lambda key=name: self.open_row(key), "row", symbol, detail)
-            if not ops:
-                row.setAccessibleName("Create QR code")
-            self.rows[name] = row
-            content.addWidget(row)
+        self.headings, self.rows, self.groups = {}, {}, []
         self.empty = label("No compatible tools found. Clear the search or change the files.")
         content.addWidget(self.empty)
         self.landing = Button("Choose files", pick, "landing", "folder-open", "or drop local files here")
@@ -258,9 +276,35 @@ class Catalog(QWidget):
         foot.addWidget(self.theme)
         self.previewing = False
         self.paths = []
+        self.sync()
+
+    def sync(self):
+        """Show one row for each tool there is now. Extensions come and go."""
+        for row in (*self.rows.values(), *self.headings.values()):
+            self.content_layout.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self.headings, self.rows = {}, {}
+        found = groups()
+        more = any(group[1] == OTHERS for group in found)
+        self.groups = [*found, (OTHERS if more else "Add extensions", OTHERS,
+                                "Add more, update or remove" if more else "Tools made by others", "extension", ())]
+        for name, section, detail, symbol, ops in self.groups:
+            if section not in self.headings:
+                self.headings[section] = heading = label(section)
+                self.place(heading)
+            self.rows[name] = row = Button(name, lambda key=name: self.open_row(key), "row", symbol, detail)
+            if name == "QR code":
+                row.setAccessibleName("Create QR code")
+            self.place(row)
+        self.apply_density(getattr(self, "density", DEFAULT_DENSITY))
         self.filter("All")
 
+    def place(self, widget):
+        self.content_layout.insertWidget(self.content_layout.indexOf(self.empty), widget)
+
     def apply_density(self,d):
+        self.density=d
         self.layout().setContentsMargins(d.outer,d.outer,d.outer,d.outer)
         self.layout().setSpacing(d.gap_y)
         self.filters_layout.setSpacing(d.tight_x)
@@ -269,6 +313,7 @@ class Catalog(QWidget):
         self.foot_layout.setSpacing(d.gap_x)
         for heading in (self.quick,*self.headings.values()):
             heading.setFixedHeight(d.heading);heading.setIndent(d.inner+6)
+        for row in self.rows.values(): row.set_density(d)
         self.search.setFixedHeight(d.search)
         self.search.setTextMargins(d.inner+16,0,0,0)
 
@@ -337,17 +382,20 @@ class Catalog(QWidget):
         self.targets = {}
         self.target_values = {}
         sections = set()
-        for name, section, detail, symbol, ops in GROUPS:
+        for name, section, detail, symbol, ops in self.groups:
             row = self.rows[name]
             options = []
-            if not ops and not self.paths and all(
+            if section == OTHERS and not ops and (query or not self.paths) and not self.previewing and all(
+                    word in "add extensions plugins install more tools workflows" for word in query):
+                options.append((MANAGE, ""))
+            if name == "QR code" and not ops and not self.paths and all(
                     word in "qr code create make generate link url text" for word in query):
                 options.append((QR, ""))
             for key in ops:
                 spec = TOOLS[key]
                 if not fits(spec, self.paths):
                     continue
-                base = " ".join((name, section, spec.label, key, *MODES[key][::2])).lower()
+                base = " ".join((name, section, spec.label, key, *mode_for(key)[::2])).lower()
                 if all(word in base for word in query):
                     options.append((key, ""))
                     continue
@@ -370,7 +418,7 @@ class Catalog(QWidget):
                 self.targets[name] = op
                 self.target_values[name] = value
                 sections.add(section)
-                if op == QR:
+                if op in (QR, MANAGE):
                     continue
                 missing = TOOLS[op].missing()
                 action = next((title for title, key, preset in PRESETS if key == op and preset == value),
@@ -438,15 +486,28 @@ class Dial(QWidget):
         self.current = ""
         self.visible_keys = []
         self.turned = 0
-        for key, (text, symbol, _) in MODES.items():
-            button = Button(text, lambda op=key: choose(op, focus=False), "mode", symbol)
+        self.choose = choose
+        self.edges = Edges(self)
+        self.sync()
+
+    def sync(self):
+        for key in [key for key in self.modes if "/" in key]:
+            old = self.modes.pop(key)
+            old.hide()
+            old.deleteLater()
+        self.visible_keys = [key for key in self.visible_keys if key in TOOLS]
+        for key in (*MODES, *(key for key in TOOLS if "/" in key)):
+            if key in self.modes:
+                continue
+            text, symbol, _ = mode_for(key)
+            button = Button(text, lambda op=key: self.choose(op, focus=False), "mode", symbol)
             button.setAccessibleName(TOOLS[key].label)
             button.setToolTip(TOOLS[key].label)
             button.setParent(self)
             button.setCheckable(True)
             button.step.connect(self.step)
+            button.hide()
             self.modes[key] = button
-        self.edges = Edges(self)
 
     def show_actions(self, op, paths):
         self.current = op
@@ -459,7 +520,7 @@ class Dial(QWidget):
         self.position()
 
     def position(self):
-        if not self.current:
+        if self.current not in self.visible_keys:
             return
         total = len(self.visible_keys)*76
         start = (self.width()-76)//2 - self.visible_keys.index(self.current)*76

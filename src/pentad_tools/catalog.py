@@ -19,6 +19,10 @@ class Field:
     required: bool = False
     label: str = ""
     when: tuple[str, ...] = ()
+    texts: tuple[tuple[str, str], ...] = ()
+    hint: str = ""
+    low: int | None = None
+    high: int | None = None
 
     def active(self, values):
         return not self.when or values.get(self.when[0]) in self.when[1:]
@@ -32,6 +36,7 @@ class Field:
             "required": self.required,
             **({"sensitive": True} if self.kind == "secret" else {}),
             "label": self.label or self.id.capitalize(),
+            **({"texts": dict(self.texts)} if self.texts else {}),
             **(
                 {"when": {"field": self.when[0], "values": self.when[1:]}}
                 if self.when
@@ -56,6 +61,29 @@ class Tool:
     gui: bool = True
     choice_requires: tuple[tuple[str, tuple[str, ...]], ...] = ()
     extension_requires: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    text: bool = False  # Takes a text instead of files.
+
+    @property
+    def output(self):
+        """What the next step of a chain gets: the new files, or the text."""
+        return "text" if self.read_only else "files"
+
+    def describe(self, availability=None):
+        return {
+            "id": self.id,
+            "label": self.label,
+            "minimum": self.minimum,
+            "maximum": self.maximum,
+            "requires": self.requires,
+            "missing": self.missing(availability),
+            **self.conditional_availability(availability),
+            "options": ({self.option: self.choices} if self.option else {}),
+            "optionFields": [field.describe() for field in self.fields],
+            "readOnly": self.read_only,
+            **({"acceptsText": True} if self.text or self.id == "checksum" else {}),
+            "gui": self.gui,
+            "extensions": self.extensions,
+        }
 
     @cached_property
     def fields(self):
@@ -446,24 +474,7 @@ def discovery():
         "qrProtocol": 1,
         "hostProtocol": HOST_PROTOCOL,
         "qrThemes": theme_catalog(),
-        "operations": [
-            {
-                "id": tool.id,
-                "label": tool.label,
-                "minimum": tool.minimum,
-                "maximum": tool.maximum,
-                "requires": tool.requires,
-                "missing": tool.missing(availability),
-                **tool.conditional_availability(availability),
-                "options": ({tool.option: tool.choices} if tool.option else {}),
-                "optionFields": [field.describe() for field in tool.fields],
-                "readOnly": tool.read_only,
-                **({"acceptsText": True} if tool.id == "checksum" else {}),
-                "gui": tool.gui,
-                "extensions": tool.extensions,
-            }
-            for tool in TOOLS.values()
-        ],
+        "operations": [tool.describe(availability) for tool in TOOLS.values()],
     }
 
 
@@ -509,7 +520,7 @@ def validate_options(spec, values):
             ) and field.active(merged):
                 raise ValueError("Enter " + (field.label or key).lower())
             continue
-        if len(value) > (1000 if field.kind == "pages" else 200) or "\x00" in value:
+        if len(value) > {"pages": 1000, "text": 2000}.get(field.kind, 200) or "\x00" in value:
             raise ValueError("Invalid value for " + key)
         if field.kind == "choice":
             ok = value in field.choices
@@ -537,6 +548,9 @@ def validate_options(spec, values):
                     for part in parts
                 )
             )
+        elif field.kind == "integer":
+            ok = bool(re.fullmatch(r"-?[0-9]{1,9}", value)) and (
+                (field.low is None or int(value) >= field.low) and (field.high is None or int(value) <= field.high))
         elif field.kind == "language":
             ok = bool(re.fullmatch(r"[A-Za-z_]+(?:\+[A-Za-z_]+)*", value))
         elif field.kind == "time":
@@ -545,7 +559,7 @@ def validate_options(spec, values):
                     r"(?:(?:[0-9]{1,8}):){0,2}[0-9]{1,8}(?:\.[0-9]{1,6})?", value
                 )
             )
-        elif field.kind == "caption":
+        elif field.kind in ("caption", "text"):
             ok = not any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in value)
         elif field.kind == "hash":
             value = re.sub(r"\s+", "", value).lower()

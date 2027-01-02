@@ -46,6 +46,12 @@ A missing program only turns off the jobs that use it. `pentad-tools list` shows
 
 Drag the files in the list to set the order before you merge PDFs. Nothing starts until you press the button, and Cancel stops the job.
 
+### Extensions and workflows
+
+Choose **Add extensions**, paste a link, and tools made by others join the list. [Download](https://github.com/maxxxbond/pentad-downloader) is one: it saves what a link points at. Send a result straight into the next tool, and keep the steps as a workflow that runs with one press.
+
+An extension runs in a closed room: it reads only the files you give it, and uses the internet only if it asked and you agreed. This needs `bubblewrap`, and `git` to install from a link. [Use them and make your own](docs/EXTENSIONS.md)
+
 <p align="center"><img src="docs/assets/tools-qr.png" alt="A link in the panel and its finished QR code in the Glacier style" width="720"></p>
 
 **QR code** makes a code from a link or a text, in four ready styles or your own colors. Save it as PNG or SVG. [More about QR codes](docs/QR.md)

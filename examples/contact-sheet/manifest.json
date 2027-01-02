@@ -1,0 +1,38 @@
+{
+  "id": "example.contact-sheet",
+  "name": "Contact sheet",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "requires": [{ "command": "montage", "package": "imagemagick" }],
+  "pentadTools": {
+    "protocolVersion": 1,
+    "worker": "sheet.sh",
+    "actions": [
+      {
+        "id": "sheet",
+        "title": "Contact sheet",
+        "verb": "Make sheet",
+        "purpose": "Many pictures on one page",
+        "icon": "image",
+        "accepts": ["png", "jpg", "jpeg", "webp"],
+        "options": [
+          { "key": "columns", "kind": "integer", "label": "Columns", "default": 3, "min": 1, "max": 10 },
+          { "key": "names", "kind": "boolean", "label": "Show file names", "default": true }
+        ]
+      }
+    ],
+    "workflows": [
+      {
+        "id": "pdf",
+        "title": "Sheet as PDF",
+        "verb": "Make PDF",
+        "purpose": "One page, ready to print",
+        "icon": "picture-as-pdf",
+        "steps": [
+          { "run": "sheet", "options": { "columns": 4 } },
+          { "run": "image.pdf" }
+        ]
+      }
+    ]
+  }
+}

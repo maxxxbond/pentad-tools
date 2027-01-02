@@ -63,10 +63,14 @@ def option_text(value, key=""):
 
 
 def option_label(spec, field):
+    if "/" in spec.id:
+        return field.label
     return LABELS.get(f"{spec.id}.{field.id}") or LABELS.get(field.id) or field.label or field.id.capitalize()
 
 
 def choices_for(spec, field):
+    if field.texts:
+        return list(field.texts)
     key = f"{spec.id}.{field.id}"
     known = [value for value in TEXTS.get(key, {}) if value in field.choices]
     return [(value, option_text(value, key))
@@ -301,11 +305,11 @@ def control_for(spec, field):
     if field.kind == "secret":
         widget = password_edit(field.default)
     else:
-        hint = {"start": "0:00", "end": "End"}.get(field.id) or HINTS.get(field.kind, "")
+        hint = field.hint or {"start": "0:00", "end": "End"}.get(field.id) or HINTS.get(field.kind, "")
         if field.kind == "pages" and not field.required:
             hint = "All pages"
         widget = TextField(field.default, hint)
-        widget.setMaxLength(1000 if field.kind == "pages" else 200)
+        widget.setMaxLength({"pages": 1000, "text": 2000}.get(field.kind, 200))
     widget.setAccessibleName(name)
     return widget, True
 

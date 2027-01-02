@@ -67,3 +67,9 @@ The installed prior and optimized wheels produced identical results on randomize
 - Offscreen tests: 147 ran with PySide6 6.12.1. The same three fail as in the section above.
 - Looked at in headless Sway with PySide6 6.12 and LayerShellQt 6.8.4: it opens above a tiled window without moving it, takes the keyboard, searches, goes back and closes with Escape, applies a theme, changes to the window and remembers it. A second launch adds files or closes the panel. The borderless window was looked at on X11 with Openbox.
 - Not checked: Hyprland, KDE and GNOME sessions, files dragged onto the panel from another program, several displays.
+
+## Extensions and workflows (2027-01-02)
+- Actions of extensions run in bubblewrap 0.9 in the tests: no home folder, environment, network or write access to the inputs was reachable from inside, and cancelling leaves no process. Without bubblewrap the code does not run.
+- [Download](https://github.com/maxxxbond/pentad-downloader) was installed with one manifest that the validator of the Pentad shell accepts too. With real yt-dlp it saved a video and the sound of a page on a local test server, and its two-step workflow ran FFmpeg on the result. Sites on the internet were not tried.
+- The panel was looked at offscreen in light and dark: install, switch, use a result in the next tool, save a workflow.
+- Not checked: extensions that use the graphics card, distributions that restrict user namespaces, and the panel with extensions in a live desktop session.

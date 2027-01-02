@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 from .appearance import Button, Stage, font, glyph, stylesheet, thumbnail
 from .catalog import TOOLS, validate_options
-from .controls import Form, option_text, popup
+from .controls import Form, TextField, option_text, popup
 from .image_formats import COMPRESSION_FORMAT_LABEL
 from .system_appearance import SystemAppearance
 from .qt_density import capture_native_style
@@ -21,7 +21,11 @@ from .density import DEFAULT as DEFAULT_DENSITY
 from .theme import MODE_LABELS, MODES as APPEARANCE_MODES
 from .cli import runner_argv
 from .settings import PLACE_LABELS, PLACES, load, save
-from .panel import QR, Catalog, Dial, MODES, box, fits, group_for, label, plausible, scroll
+from . import extensions
+from .extensions import store
+from .extensions.manifest import ExtensionError, parse
+from .extensions_page import Extensions
+from .panel import MANAGE, QR, Catalog, Dial, box, fits, group_for, label, mode_for, plausible, scroll
 
 # The window may hold files for switching tools, but never more than the
 # largest batch any visible operation can accept.
@@ -91,6 +95,12 @@ class Window(QMainWindow):
         self.closing = False
         self.results = []
         self.operation = ""
+        self.managing = False
+        # What was done to the files so far, to do it again with one press.
+        self.steps, self.earlier, self.handed, self.sent = [], [], None, None
+        self.heard = b""
+        self.seen = self.installed_now()
+        extensions.refresh()
         self.page = QWidget()
         # A tiled or maximized window keeps the panel at a readable width.
         self.page.setMaximumWidth(PANEL_WIDTH)
@@ -138,12 +148,22 @@ class Window(QMainWindow):
         layout.addWidget(self.notice)
         self.catalog = Catalog(self.choose, self.pick, self.open_settings)
         layout.addWidget(self.catalog, 1)
+        self.manager = None
         self.editor, content = scroll()
         self.content_layout=content
         layout.addWidget(self.editor, 1)
         content.setSpacing(12)
         self.drop = Button("Drop files here", self.pick, "landing", "input", "or choose local files")
         content.addWidget(self.drop)
+        self.source = QPlainTextEdit()
+        self.source.setAccessibleName("Text to work with")
+        self.source.setPlaceholderText("Type or paste a text or a link")
+        self.source.setFont(font())
+        self.source.setTabChangesFocus(True)
+        self.source.setAcceptDrops(False)
+        self.source.setFixedHeight(92)
+        self.source.textChanged.connect(self.refresh)
+        content.addWidget(self.source)
         self.stage = Stage()
         content.addWidget(self.stage)
         self.dial = Dial(self.choose)
@@ -160,6 +180,19 @@ class Window(QMainWindow):
         self.result.setFixedHeight(112)
         self.result.setAccessibleName("Result")
         content.addWidget(self.result)
+        self.after = QWidget()
+        line = box(self.after, horizontal=True)
+        self.use = Button("Use in another tool", self.use_result, "quiet")
+        self.keep = Button("Save as workflow", self.name_steps, "quiet")
+        self.title_edit = TextField(hint="Name of the workflow")
+        self.title_edit.setAccessibleName("Name of the workflow")
+        self.title_edit.setMaxLength(40)
+        self.title_edit.returnPressed.connect(self.save_steps)
+        self.save_button = Button("Save", self.save_steps, "quiet")
+        for widget in (self.use, self.keep, self.title_edit, self.save_button):
+            line.addWidget(widget, 1)
+        content.addWidget(self.after)
+        self.after.hide()
         # A tall window leaves its spare room below, not between the labels.
         content.addStretch(1)
         self.progress = QProgressBar()
@@ -215,6 +248,43 @@ class Window(QMainWindow):
     def qr_button(self):
         return self.catalog.rows["QR code"]
 
+    def manage(self):
+        """Open the page of extensions. It is made on first use."""
+        if self.manager is None:
+            self.manager = Extensions()
+            self.manager.set_density(self.density)
+            self.manager.changed.connect(self.sync)
+            self.page.layout().insertWidget(self.page.layout().indexOf(self.editor), self.manager, 1)
+        else:
+            self.manager.fill()
+        self.managing = True
+        self.refresh()
+        self.manager.link.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    @staticmethod
+    def installed_now():
+        """Changes when an extension comes, goes or is switched, also from the command line."""
+        found = []
+        for path in (store.root(), store.shell_root(), store.grants_path()):
+            try:
+                found.append(path.stat().st_mtime_ns)
+            except OSError:
+                found.append(0)
+        return found
+
+    def sync(self):
+        """Bring the list in line with the extensions that are there."""
+        if self.job:
+            return
+        self.seen = self.installed_now()
+        extensions.refresh()
+        self.catalog.sync()
+        self.dial.sync()
+        # Also an open action may have other options now.
+        if "/" in self.operation:
+            self.operation = ""
+        self.refresh()
+
     def create_qr(self):
         from .qr_dialog import QrDialog
 
@@ -251,7 +321,7 @@ class Window(QMainWindow):
 
     def margin(self):
         # The side panel keeps one margin, so its title stays put between tools.
-        return PANEL_MARGIN if self.overlay else self.density.editor if self.operation else self.density.outer
+        return PANEL_MARGIN if self.overlay else self.density.editor if (self.operation or self.managing) else self.density.outer
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -272,6 +342,8 @@ class Window(QMainWindow):
 
     def showEvent(self,event):
         super().showEvent(event)
+        if hasattr(self, "appearance") and self.seen != self.installed_now():
+            self.sync()
         handle=self.window().windowHandle()
         if handle is not None and handle is not self._density_screen_handle and hasattr(self,'appearance'):
             if self._density_screen_handle is not None:
@@ -304,6 +376,8 @@ class Window(QMainWindow):
         self.foot_layout.setSpacing(d.gap_x)
         self.form.set_density(d)
         self.catalog.apply_density(d)
+        if self.manager is not None: self.manager.set_density(d)
+        self.title_edit.set_density(d)
         for button in self.findChildren(Button): button.set_density(d)
         self.fit_preview()
         # Keep geometry-only changes local to the three native input widgets;
@@ -361,7 +435,7 @@ class Window(QMainWindow):
             super().keyPressEvent(event)
         elif self.job:
             self.stop()
-        elif self.operation:
+        elif self.operation or self.managing:
             self.go_back()
         elif self.overlay and self.catalog.section == "All" and not self.catalog.search.text():
             self.overlay.leave()
@@ -372,6 +446,10 @@ class Window(QMainWindow):
         if self.job:
             return
         self.operation = ""
+        if self.managing:
+            self.managing = False
+            self.manager.close_review()
+            self.manager.say("")
         self.refresh()
         self.catalog.search.setFocus(Qt.BacktabFocusReason)
 
@@ -381,6 +459,10 @@ class Window(QMainWindow):
         if op == QR:
             self.create_qr()
             return
+        if op == MANAGE:
+            self.manage()
+            return
+        self.managing = False
         if self.operation == op and not preset:
             self.dial.modes[op].setChecked(True)
             return
@@ -394,7 +476,7 @@ class Window(QMainWindow):
         self.refresh()
         if focus:
             self.editor.verticalScrollBar().setValue(0)
-            (self.dial.modes[op] if self.inputs.count() else self.drop).setFocus(Qt.TabFocusReason)
+            (self.source if self.spec().text else self.dial.modes[op] if self.inputs.count() else self.drop).setFocus(Qt.TabFocusReason)
 
     def spec(self):
         return TOOLS[self.operation]
@@ -431,18 +513,21 @@ class Window(QMainWindow):
         self.result.clear()
         self.result.hide()
         self.openDir.hide()
+        self.after.hide()
         paths = self.paths()
         count = len(paths)
         editing = bool(self.operation)
         pad = self.margin()
         self.page.layout().setContentsMargins(pad, pad, pad, pad)
-        self.catalog.setVisible(not editing)
-        self.header.setVisible(editing or bool(self.overlay))
-        self.back.setVisible(editing)
+        self.catalog.setVisible(not editing and not self.managing)
+        if self.manager is not None:
+            self.manager.setVisible(self.managing and not editing)
+        self.header.setVisible(editing or self.managing or bool(self.overlay))
+        self.back.setVisible(editing or self.managing)
         self.editor.setVisible(editing)
         self.foot.setVisible(editing)
         self.run.setVisible(editing and not self.job)
-        self.selection.setVisible(bool(count))
+        self.selection.setVisible(bool(count) and not self.managing)
         total = sum(self.inputs.item(i).data(Qt.UserRole+1) for i in range(count))
         size = f"{total/1024:.1f} KB" if total < 1024**2 else f"{total/1024**2:.1f} MB"
         self.count.setText(("1 file" if count == 1 else f"{count} files") + " · " + size)
@@ -450,7 +535,7 @@ class Window(QMainWindow):
             self.fit_preview()
             self.update_buttons()
             self.stage.display(None, "input", "")
-            self.title.setText("Tools")
+            self.title.setText("Extensions" if self.managing else "Tools")
             self.catalog.paths = paths
             self.catalog.filter("All")
             return
@@ -462,11 +547,12 @@ class Window(QMainWindow):
         problem = self.option_problem(values)
         title, _, _, symbol, _ = group_for(spec.id)
         self.title.setText(title)
-        self.drop.setVisible(not count)
+        self.drop.setVisible(not count and not spec.text)
+        self.source.setVisible(spec.text)
         self.run.kind = "primary"
         self.dial.show_actions(spec.id, paths)
-        verb = MODES[spec.id][2]
-        if count > 1 and spec.id not in ("pdf.merge", "image.pdf", "archive.create"):
+        verb = mode_for(spec.id)[2]
+        if count > 1 and "/" not in spec.id and spec.id not in ("pdf.merge", "image.pdf", "archive.create"):
             verb += f" {count} files"
         self.run.setText(verb)
         self.run.setAccessibleName(verb)
@@ -477,10 +563,12 @@ class Window(QMainWindow):
             self.status("Requires " + ", ".join(missing) + " for this action.", "error")
         elif not plausible(spec, paths):
             self.status("Incompatible selection. Remove files or choose another action.", "error")
-        elif not count:
+        elif spec.text and not self.source.toPlainText().strip():
+            self.status("Enter a text to continue.")
+        elif not count and not spec.text:
             self.status("Choose a file to continue.")
         elif count < spec.minimum:
-            self.status("Add at least two PDFs. Drag to reorder or use Alt+Up and Alt+Down.")
+            self.status(f"Add at least {spec.minimum} files." if "/" in spec.id else "Add at least two PDFs. Drag to reorder or use Alt+Up and Alt+Down.")
         elif count > spec.maximum:
             self.status("This action takes one file at a time." if spec.maximum == 1 else
                         f"This action takes up to {spec.maximum} files.", "error")
@@ -509,6 +597,9 @@ class Window(QMainWindow):
 
     @staticmethod
     def promise(spec):
+        if "/" in spec.id and not spec.read_only:
+            return ("Saves in the Pentad folder of your downloads." if spec.text else
+                    "Saves beside the first file. Originals stay unchanged.")
         if spec.read_only or spec.id == "pdf.text":
             return "Reads files without modifying them."
         return {
@@ -527,7 +618,8 @@ class Window(QMainWindow):
         ready = False
         if self.operation and not self.job:
             spec, paths = self.spec(), self.paths()
-            ready = spec.minimum <= len(paths) <= spec.maximum and plausible(spec, paths)
+            ready = (spec.minimum <= len(paths) <= spec.maximum and plausible(spec, paths)
+                     and (not spec.text or bool(self.source.toPlainText().strip())))
         if ready:
             # A refresh already checked this action. Selection and busy updates
             # still look at live availability when a job could actually start.
@@ -670,6 +762,7 @@ class Window(QMainWindow):
             widget.setEnabled(not busy)
         self.cancel.setVisible(busy)
         self.cancel.setEnabled(busy)
+        self.progress.setRange(0, 0)
         self.progress.setVisible(busy)
         self.run.setVisible(not busy)
         self.update_buttons()
@@ -680,13 +773,19 @@ class Window(QMainWindow):
         if self.job or not self.operation or not self.run.isEnabled():
             return
         spec = self.spec()
-        uris = [path.as_uri() for path in self.paths()]
+        paths = self.paths()
+        uris = [path.as_uri() for path in paths]
         try:
             options = validate_options(spec, self.form.values())
         except ValueError:
             return
-        data = json.dumps({"operation": spec.id, "inputs": uris, "options": options},
-                          ensure_ascii=True).encode()
+        text = self.source.toPlainText() if spec.text else None
+        data = json.dumps({"operation": spec.id, "inputs": uris, "options": options,
+                           **({"text": text} if spec.text else {})}, ensure_ascii=True).encode()
+        # A password is never remembered, so such a step cannot become part of a workflow.
+        secret = any(field.kind == "secret" and field.id in options for field in spec.fields)
+        self.sent = (text if spec.text else paths, None if secret else
+                     list(getattr(spec, "steps", ())) or [(spec.id, options)])
         del options
         self.refresh()
         if not self.run.isEnabled():
@@ -716,12 +815,30 @@ class Window(QMainWindow):
                 data = b""
                 self.complete(proc, "Could not start the file tool.")
 
+        self.heard = b""
+        proc.readyReadStandardError.connect(lambda: self.hear(proc))
         proc.started.connect(ready)
         proc.finished.connect(finished)
         proc.errorOccurred.connect(failed)
         self.set_busy(True)
         cmd = runner_argv()
-        proc.start(cmd[0], cmd[1:])
+        proc.start(cmd[0], cmd[1:] + (["--progress"] if "/" in spec.id else []))
+
+    def hear(self, proc):
+        """Show how far an extension or a workflow is."""
+        *lines, self.heard = (self.heard + bytes(proc.readAllStandardError())).split(b"\n")
+        self.heard = self.heard[-4096:]
+        if self.job is not proc or not lines or not self.cancel.isEnabled():
+            return
+        try:
+            said = json.loads(lines[-1])
+            share, text = float(said["progress"]), str(said.get("status") or "")
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(round(1000 * min(1.0, max(0.0, share))))
+        if text:
+            self.status(text)
 
     def stop(self):
         if self.job:
@@ -756,6 +873,7 @@ class Window(QMainWindow):
             self.result.setPlainText(display)
             self.result.setVisible(bool(display))
             self.openDir.setVisible(bool(self.results))
+            self.offer_next(answer)
         else:
             self.status(answer.get("reason") or "File operation failed",
                         "caption" if answer.get("cancelled") else "error")
@@ -771,8 +889,70 @@ class Window(QMainWindow):
         if self.closing:
             self.close()
 
+    # --- One tool after another ----------------------------------------------
+
+    def offer_next(self, answer):
+        """Let the result go into the next tool, and keep several steps as a workflow."""
+        given, done = self.sent
+        before = self.earlier if self.handed is not None and given == self.handed else []
+        self.steps = None if before is None or done is None else before + done
+        files = bool(self.results) and all(item.get("kind") == "file" for item in self.results)
+        text = bool(answer.get("text")) and any(spec.text for spec in TOOLS.values())
+        self.use.setVisible(files and len(self.results) <= MAX_GUI_INPUTS or text and not self.results)
+        saveable = bool(before) and bool(self.steps)
+        if saveable:
+            try:
+                parse(store.workflow("Workflow", self.steps))
+            except ExtensionError:
+                saveable = False
+        self.keep.setVisible(saveable)
+        self.title_edit.hide()
+        self.save_button.hide()
+        self.after.setVisible(not self.use.isHidden() or saveable)
+
+    def use_result(self):
+        paths = [Path(QUrl(item["uri"]).toLocalFile()) for item in self.results]
+        text, steps = self.result.toPlainText(), self.steps
+        self.go_back()
+        self.inputs.clear()
+        self.earlier = steps
+        if paths:
+            self.handed = paths
+            self.add_files(paths)
+        else:
+            self.handed = text
+            self.source.setPlainText(text)
+            self.refresh()
+
+    def name_steps(self):
+        self.use.hide()
+        self.keep.hide()
+        self.title_edit.clear()
+        self.title_edit.show()
+        self.save_button.show()
+        self.title_edit.setFocus(Qt.FocusReason.OtherFocusReason)
+        QTimer.singleShot(0, self.reveal_outcome)
+
+    def save_steps(self):
+        name = self.title_edit.text().strip()
+        if not name:
+            self.title_edit.setFocus(Qt.FocusReason.OtherFocusReason)
+            return
+        try:
+            saved = store.save_workflow(name, self.steps)
+        except (ExtensionError, OSError) as error:
+            self.status(str(error) or "Could not save the workflow", "error")
+            return
+        # The result stays in sight; only the lists change.
+        self.seen = self.installed_now()
+        extensions.refresh()
+        self.catalog.sync()
+        self.dial.sync()
+        self.after.hide()
+        self.status(f"Saved. {saved.name} is now in the list of tools.", "success")
+
     def reveal_outcome(self):
-        self.editor.ensureWidgetVisible(self.result if self.result.isVisible() else self.state, 0, 8)
+        self.editor.ensureWidgetVisible(self.after if not self.after.isHidden() else self.result if self.result.isVisible() else self.state, 0, 8)
 
     def open_folder(self):
         if self.results:

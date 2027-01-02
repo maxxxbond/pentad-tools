@@ -63,6 +63,24 @@ OPERATIONS = {
 }
 
 
+def read_inputs(uris):
+    """Resolve the chosen files and refuse what is not an ordinary one. Returns them and their size."""
+    inputs = []
+    input_bytes = 0
+    for uri in uris:
+        check_cancelled()
+        path = file_path(uri)
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            raise ToolError(f'{path.name} no longer exists') from None
+        if not stat.S_ISREG(info.st_mode):
+            raise ToolError(f'{path.name} is not a regular file')
+        input_bytes += info.st_size
+        inputs.append(path.resolve())
+    return inputs, input_bytes
+
+
 def execute(request):
     if not isinstance(request, dict):
         raise ToolError('Expected a request object')
@@ -85,19 +103,7 @@ def execute(request):
         raise ToolError('Invalid input list')
     if not minimum <= len(uris) <= maximum or (not uris and text is None):
         raise ToolError(f'This action takes {minimum}–{maximum} files' if maximum > 1 else 'This action takes one file')
-    inputs = []
-    input_bytes = 0
-    for uri in uris:
-        check_cancelled()
-        path = file_path(uri)
-        try:
-            info = path.stat()
-        except FileNotFoundError:
-            raise ToolError(f'{path.name} no longer exists') from None
-        if not stat.S_ISREG(info.st_mode):
-            raise ToolError(f'{path.name} is not a regular file')
-        input_bytes += info.st_size
-        inputs.append(path.resolve())
+    inputs, input_bytes = read_inputs(uris)
     if handler is checksum:
         return {'ok': True, **checksum(_InputsOnly(inputs), options, text)}
     job = Job(inputs)

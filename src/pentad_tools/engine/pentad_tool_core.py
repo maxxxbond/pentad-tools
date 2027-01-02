@@ -158,6 +158,18 @@ def bind_progress(callback):
         _local.progress, _local.step = previous
 
 
+@contextlib.contextmanager
+def bind_output(folder):
+    """Publish this thread's results into `folder` instead of beside the first input: a step of
+    a chain hands its files to the next step, not to the user."""
+    previous = getattr(_local, 'output', None)
+    _local.output = folder
+    try:
+        yield
+    finally:
+        _local.output = previous
+
+
 def reports_progress():
     return getattr(_local, 'progress', None) is not None
 
@@ -489,7 +501,7 @@ def _discard_folder(path, before, entries):
 class Job:
     def __init__(self, inputs):
         self.inputs = inputs
-        self.output_dir = self._output_dir(inputs[0].parent if inputs else None)
+        self.output_dir = getattr(_local, 'output', None) or self._output_dir(inputs[0].parent if inputs else None)
         self.work = Path(tempfile.mkdtemp(prefix='.pentad-tool-', dir=self.output_dir))
         self.outputs = []
         self._published = {}

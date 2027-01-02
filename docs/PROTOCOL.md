@@ -8,6 +8,14 @@ One JSON object on stdout then exit. On success: `{"ok":true,...}`; operations p
 
 No cloud fallback. Adding a local operation requires a registry declaration, a worker implementation or existing upstream operation, and contract/interaction tests. No compositor adapter is required for these filesystem actions.
 
+## Extension operations
+
+Operations of installed [extensions](EXTENSIONS.md) have a `/` in their id, such as `maxxxbond.downloader/save`. `pentad-tools list` includes those that are switched on, with the same descriptors; the field kinds `text` and `integer` are additional, and a field may carry `texts`, the labels of its `choices`. They run through `run --protocol 1` and return the same result. The trusted host library does not run them.
+
+Such an operation may take a top-level `text` instead of inputs; its descriptor then has `"acceptsText": true` and zero inputs. Built-in operations still refuse `text`.
+
+`run --protocol 1 --progress` writes lines of `{"progress":0.4,"status":"..."}` to standard error while an extension operation runs. Standard output still holds the one result.
+
 ## Additive option discovery
 
 Each operation retains the legacy `options` map (the existing primary choice). New clients should use `optionFields` (ordered fields: `id`, `kind`, `label`, `choices`, `default`, `required`, optional `when` with a controlling `field` and allowed `values`), `extensions`, `readOnly` and `gui`. `gui:false` means the simple file form intentionally does not offer that action; compatible clients may invoke it explicitly. Conditional fields apply only when the controlling value matches. Values are validated whether provided or defaulted; inactive fields are not forwarded. `image.resize` accepts side, fit or fill with bounded pixel dimensions; `image.ocr` accepts installed language identifiers; page ranges, checksums and times are checked before running the native backend. A client must inspect installed dependencies and not assume format support from an extension.

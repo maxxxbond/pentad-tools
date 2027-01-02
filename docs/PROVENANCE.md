@@ -42,3 +42,7 @@ The existing local qpdf operation was exposed with explicit sensitive fields, a 
 
 Synchronize the speech operation from [Pentad `cd15008`](https://github.com/maxxxbond/pentad/tree/cd15008ec52ec58d0e1e8dfabb99ace8bf6fe921/tools) (GPL-3.0-only), retaining subtitle and padded-word silence-edit contracts. The standalone video owner no longer tries to import the unshipped Shell branding module; a portable literal caption is passed through a private text file to FFmpeg. Host branding remains a future adapter, not an implicit config read.
 Whisper CLI [local cache option](https://github.com/Softcatala/whisper-ctranslate2/blob/main/src/whisper_ctranslate2/commandline.py), [auto-editor CLI](https://github.com/WyattBlue/auto-editor), and [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html) are used as installed optional programs, not bundled dependencies. The verified offline CLI contract and native editor fixture do not imply a live model accuracy result.
+
+## Extensions (2027-01-02)
+
+New code for this repository, GPL-3.0-only. It reads the manifest format of the Pentad shell (`manifest.json`, `settingsFields`, `requires`) and copies no shell code. Four more Material Symbols Rounded icons (extension, link, palette, tag; Apache-2.0) come from the Pentad repository. bubblewrap and git are used as installed programs, not bundled.

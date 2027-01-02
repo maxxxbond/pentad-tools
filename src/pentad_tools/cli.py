@@ -26,6 +26,60 @@ def qr_argv():
             "--protocol", "1"]
 
 
+def extension_command(args):
+    """Look after extensions without a window. Returns the exit code."""
+    from .extensions import store
+    from .extensions.manifest import ExtensionError
+
+    def review(found):
+        """Show what it may do and ask. Installing is the yes."""
+        extension = found.extension
+        print(f"{extension.name} {extension.version} ({extension.id})")
+        for tool in extension.tools:
+            print("  " + tool.label)
+        for line in found.notes():
+            print("- " + line)
+        if not args.yes and input("Install it? [y/N] ").strip().lower() not in ("y", "yes"):
+            found.discard()
+            print("Not installed.")
+            return 1
+        store.install(found)
+        print("Installed and switched on.")
+        return 0
+
+    if args.action in ("install", "check") and os.path.isdir(args.name):
+        args.name = os.path.abspath(args.name)
+    try:
+        if args.action == "list":
+            for entry in store.installed():
+                state = (entry.error or ("on" if entry.on else
+                         "off, changed since you allowed it" if entry.changed else "off"))
+                print(f"{entry.id}\t{entry.extension.version if entry.extension else '-'}\t{state}")
+            return 0
+        if args.action == "check":
+            found = store.fetch(args.name)
+            found.discard()
+            print(f"{found.extension.name} {found.extension.version} is ready to install.")
+            return 0
+        if args.action == "install":
+            return review(store.fetch(args.name))
+        if args.action == "update":
+            found = store.update(args.name)
+            if found is None:
+                print("Already up to date.")
+                return 0
+            return review(found)
+        if args.action == "remove":
+            store.remove(args.name)
+        else:
+            store.switch(args.name, args.action == "on")
+        print("Done.")
+        return 0
+    except (ExtensionError, OSError, EOFError) as error:
+        print(str(error) or "Not installed.", file=sys.stderr)
+        return 1
+
+
 def main(argv=None):
     import argparse
 
@@ -46,13 +100,33 @@ def main(argv=None):
     )
     job = sub.add_parser("run", help="Read one file.run payload from stdin")
     job.add_argument("--protocol", type=int, required=True)
+    job.add_argument("--progress", action="store_true", help="Report extension progress on standard error")
     qr = sub.add_parser("qr", help="Render or save a local QR code from stdin")
     qr.add_argument("--protocol", type=int, required=True)
+    others = sub.add_parser("extension", help="Install and look after tools made by others")
+    act = others.add_subparsers(dest="action", required=True)
+    for name, text, about in (
+            ("list", "Show what is installed", ""),
+            ("install", "Install from a link or a folder", "link or folder"),
+            ("update", "Get the newest version", "extension id"),
+            ("remove", "Remove it and what it stored", "extension id"),
+            ("on", "Allow the files that are there now", "extension id"),
+            ("off", "Stop using it, and keep it", "extension id"),
+            ("check", "For authors: check a folder or a link", "link or folder")):
+        one = act.add_parser(name, help=text)
+        if about:
+            one.add_argument("name", help=about)
+        if name in ("install", "update"):
+            one.add_argument("--yes", action="store_true", help="Install without asking")
     args = parser.parse_args(argv)
+    if args.command == "extension":
+        return extension_command(args)
     if args.command == "list":
         import json
+        from . import extensions
         from .catalog import discovery
 
+        extensions.refresh()
         print(json.dumps(discovery()))
         return 0
     if args.command == "qr":
@@ -60,7 +134,7 @@ def main(argv=None):
 
         return qr_main(["--protocol", str(args.protocol)])
     if args.command == "run":
-        cmd = runner_argv(args.protocol)
+        cmd = runner_argv(args.protocol) + (["--progress"] if args.progress else [])
         os.execv(cmd[0], cmd)
     place = getattr(args, "place", None)
     files = getattr(args, "files", [])

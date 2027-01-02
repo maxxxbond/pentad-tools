@@ -24,9 +24,11 @@ def validate(data):
     inputs = data.get("inputs")
     text = data.get("text")
     if "text" in data and (
-        op != "checksum" or not isinstance(text, str) or len(text.encode("utf-8")) > engine.MAX_TEXT
+        op != "checksum" and not spec.text or not isinstance(text, str) or len(text.encode("utf-8")) > engine.MAX_TEXT
     ):
-        raise ValueError("Text is only supported by checksum, up to 256 KiB")
+        raise ValueError("Text is only supported by checksum and text actions, up to 256 KiB")
+    if spec.text and not (text or "").strip():
+        raise ValueError(f"{spec.label}: enter a text")
     minimum = 0 if op == "checksum" and text is not None else spec.minimum
     if not isinstance(inputs, list) or not minimum <= len(inputs) <= spec.maximum:
         raise ValueError(
@@ -37,17 +39,36 @@ def validate(data):
             **({"text": text} if text is not None else {})}
 
 
+def run_extension(data, progress):
+    """An operation with a slash in its name belongs to an extension."""
+    from pentad_tools import extensions
+    from pentad_tools.extensions.run import execute
+
+    extensions.refresh()
+    request = validate(data)
+    inputs, _ = engine.read_inputs(request["inputs"])
+
+    def tell(fraction, status=""):
+        if progress:
+            print(json.dumps({"progress": fraction, "status": status}), file=sys.stderr, flush=True)
+
+    return execute(TOOLS[request["operation"]], inputs, request.get("text"), request["options"], tell)
+
+
 def main():
     signal.signal(signal.SIGTERM, engine._cancel)
     signal.signal(signal.SIGINT, engine._cancel)
     try:
-        if sys.argv[1:] != ["--protocol", "1"]:
+        if sys.argv[1:3] != ["--protocol", "1"] or sys.argv[3:] not in ([], ["--progress"]):
             raise ValueError("Unsupported protocol; use --protocol 1")
         raw = sys.stdin.buffer.read(engine.MAX_REQUEST + 1)
         if len(raw) > engine.MAX_REQUEST:
             raise ValueError("Request is too large")
-        request = validate(json.loads(raw.decode("utf-8")))
-        result = engine.execute(request)
+        data = json.loads(raw.decode("utf-8"))
+        if isinstance(data, dict) and "/" in str(data.get("operation")):
+            result = run_extension(data, bool(sys.argv[3:]))
+        else:
+            result = engine.execute(validate(data))
     except engine.Cancelled:
         result = {"ok": False, "cancelled": True, "reason": "Canceled"}
     except (engine.ToolError, ValueError, TypeError, OSError, RecursionError) as err:
