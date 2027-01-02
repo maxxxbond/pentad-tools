@@ -1,64 +1,111 @@
-# Pentad Tools
+<div align="center">
 
-Local file operations in a normal desktop window or over a small, scriptable JSON interface. **No Pentad Shell, Quickshell, Hyprland, remote service or background daemon required.** This is an alpha extraction, not an already released replacement for all Pentad tools.
+<h1>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/lockup.svg">
+<img src="docs/assets/brand/lockup-on-light.svg" alt="Pentad Tools" height="72">
+</picture>
+</h1>
 
-## Install from this checkout
+**Small file jobs, one small window.**
 
-Use a virtual environment on Linux (Python 3.10+):
+Merge PDFs, shrink a picture, read the text out of a photo, turn a clip into a GIF.<br>Everything runs on your computer, and your files stay where they are.
+
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-869677)](LICENSE)
+[![Status: alpha](https://img.shields.io/badge/status-alpha-869677)](#install)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-869677)](#install)
+
+![Read text from image: a photo of a receipt goes in, nine words come out](docs/assets/tools-text.png)
+
+[What it does](#what-it-does) · [Install](#install) · [Use it in scripts](#use-it-in-scripts) · [The family](#the-pentad-family)
+
+If Tools saves you an upload to a stranger's website, a ⭐ helps other people find it.
+
+</div>
+
+## What it does
+
+Choose a tool, drop the files, press **Run**. The result appears next to the first file, and an existing file is never overwritten.
+
+| | Jobs | Needs |
+| --- | --- | --- |
+| **Pictures** | Convert, resize, rotate or flip, make smaller, remove the metadata, turn into a PDF | ImageMagick 7 (`magick`) |
+| **Text and codes** | Read the text in a picture | Tesseract and a language pack |
+| | Read a QR code or barcode | ZBar (`zbarimg`) |
+| | Make a QR code | `qrencode` |
+| **PDFs** | Merge, split, rotate, keep or remove pages, add or remove a password | `qpdf` (11.7 or newer to add a password) |
+| | Make smaller | `qpdf` and Ghostscript |
+| | Take out the text, turn pages into pictures | `qpdf` and Poppler |
+| **Video and sound** | Make a GIF, compress, trim, fit to a file size, make vertical, take out the sound | FFmpeg |
+| | Write subtitles, cut the silence | FFmpeg, `whisper-ctranslate2` with its small model already on your computer; `auto-editor` for silence |
+| **Archives** | Pack and unpack ZIP | Nothing more |
+| | Pack and unpack 7z, unpack RAR | 7-Zip (`7z`) |
+| **Any file** | Work out the checksum and compare it | Nothing more |
+
+A missing program only turns off the jobs that use it. `pentad-tools list` shows what is there and what is missing. [Every job in detail](docs/JOBS.md) has the options and limits.
+
+<p align="center"><img src="docs/assets/tools-merge.png" alt="Merge PDFs with three files in the list" width="720"></p>
+
+Drag the files in the list to set the order before you merge PDFs. Nothing starts until you press Run, and Cancel stops the job. The window takes the colors of your desktop's Qt theme; the pictures here use a dark one.
+
+<p align="center"><img src="docs/assets/tools-qr.png" alt="Create QR code: a link, the Glacier theme and the finished code" width="720"></p>
+
+**QR…** makes a code from a link or a text, in four ready styles or your own colors. Save it as PNG or SVG. [More about QR codes](docs/QR.md)
+
+It needs no Pentad, no Hyprland, no online service and nothing running in the background.
+
+## Install
+
+This is an alpha, and there is no package yet. On Linux with Python 3.10 or newer:
+
 ```sh
+git clone https://github.com/maxxxbond/pentad-tools
+cd pentad-tools
 python3 -m venv .venv
 .venv/bin/python -m pip install '.[gui]'
 .venv/bin/pentad-tools gui
 ```
-For command line only, install `.` instead of `.[gui]` (no Python runtime dependencies). The desktop entry installed by the wheel calls `pentad-tools gui %F`; to integrate a venv with your desktop app menu, put its bin directory on the GUI session's PATH and install the included desktop file in `~/.local/share/applications/`. No distro store packages or Flatpak release are published here. A Qt platform plugin (xcb or Wayland) and matching OS libraries are needed on the target system.
 
-## Tools
+For the command line alone, install `.` instead of `'.[gui]'`: it has no Python dependencies.
 
-Select a tool, drop files or choose **Add files**, set an option and press **Run**. Reorder inputs by dragging them within the list before merging PDFs. Work only starts on Run. Escape or closing the chooser does not submit a job. Cancel stops the isolated helper; generated files are placed alongside the first selected input and existing files are not overwritten. Checksum only reads. Open output folder only opens a file-manager window on request. The input list holds up to 100 distinct existing local files (the largest supported batch); an overflowing drop or selection leaves the current list and result unchanged. Split larger selections into batches. Individual tools can have lower limits, which still apply on Run.
+To have it in your app menu, put `.venv/bin` on the `PATH` of your session, then copy `share/applications/com.github.maxxxbond.PentadTools.desktop` to `~/.local/share/applications/` and the `share/icons` folder to `~/.local/share/`.
 
-| Operation | Additional local programs |
-|---|---|
-| Convert, resize, rotate/flip, compress, remove metadata, images to PDF | ImageMagick 7 (`magick`); codecs and PDF policy vary by build |
-| Read text from image (OCR) | Tesseract and a language pack; default or selected installed languages |
-| Read QR codes or barcodes | ZBar (`zbarimg`); image format support may vary |
-| Merge, split, extract/delete, unlock and rotate selected PDF pages | `qpdf` |
-| Protect PDF with a password (AES-256) | `qpdf` 11.7 or newer |
-| Compress PDF | `qpdf`, Ghostscript (`gs`) |
-| Render PDF pages as PNG/JPEG (72/150/300 dpi) | `qpdf`, Poppler’s `pdftoppm` |
-| PDF to text | `qpdf`, Poppler's `pdftotext` |
-| Video to GIF, extract audio, compress, trim, fit for chat, vertical video | FFmpeg (`ffmpeg`/ `ffprobe`), encoder/filter support varies |
-| Subtitles (SRT/WebVTT; optional video burn-in) | FFmpeg, `whisper-ctranslate2` supporting `--local_files_only`, pre-cached small model; libass for burn-in |
-| Trim silence with word padding and optional matching subtitles | Same local transcription backend plus compatible `auto-editor` CLI |
-| Create ZIP, extract ordinary ZIP/JAR or plain TAR | Python standard library |
-| Create 7z or extract 7z, encrypted ZIP, uncommon ZIP codecs and supported RAR | 7-Zip CLI (`7z`); archive and RAR support depends on installed build |
-| Create tar.zst | GNU tar and `zstd` |
-| Extract compressed TAR | `gzip`, `bzip2`, `xz` or `zstd`, according to selected suffix |
-| File checksum | Python standard library |
+## Use it in scripts
 
-Typed options include custom resize/fit/fill, OCR language, selected PDF pages and resolution, GIF frame rate, expected checksum, video compression, trim and target size. Extract/delete pages and PDF password protection/unlock always create a new PDF; the original is retained. The password field is masked and cleared after dispatch. Protect requires confirmation in the GUI to avoid an accidental typo; unlock requires the correct password. The simple GUI offers 29 actions; image framing metadata, crop and OCR language discovery are CLI/client operations until a crop canvas is available.
-
-`pentad-tools list` reports the package version, tools, options, selection limits and missing executables, probing each distinct executable once per response. Missing optional backends leave the rest of the app available. Availability is an executable probe, **not** a codec guarantee. Archives expose per-format and per-extension requirements, so ZIP and plain TAR do not need 7-Zip. Encryption or uncommon ZIP methods may need the optional native backend.
-
-Archive extraction creates private regular files and directories only, never follows or restores archive links, permissions or special files, and rejects unsafe or conflicting paths. Limits per batch: 10,000 entries, 20,000 paths (including implicit directories), 1 GiB per file, 2 GiB expanded data, bounded metadata and a 15-minute extraction deadline. ZIP creation and ordinary ZIP extraction use the standard library with bounded reads; a native 7z member is streamed to a private file, rather than allowing an archiver to choose output paths. Encrypted archives require the correct password; the optional password is masked, cleared after dispatch, passed to 7z on stdin and not included in its argv. Very large, unusual or malformed archives can be refused, and native backend capabilities depend on the installed version. Originals are retained; extraction does not execute or recursively unpack discovered files.
-
-Vertical video exports 1080 × 1920 with centered crop or whole-image blurred background, optional literal caption, and one mixed audio track. Captions need Fontconfig (fc-match) and an installed font covering the characters; missing coverage fails rather than silently drawing missing glyphs. The standalone caption is not the Shell's configurable game/logo/system marks; those remain a host integration gate. Transcription requires a trusted local `whisper-ctranslate2` installation with its small model already cached. Pentad does not download the model or send media to an online provider; it requests offline/local-cache mode, passes a neutral private mono PCM file, and excludes inherited remote credentials. Missing model or backend fails with an actionable message, without fallback. A subtitle batch shares one transcription process/model load. Silence trimming uses the installed auto-editor's loudness detection with padded spoken ranges; optional subtitles are transcribed from the edited copy. Local speech is limited to three hours per input/job deadline; private normalized audio and bounded transcript JSON are cleaned on completion or cancellation. Output files are private copies. Native codecs and model availability depend on the target machine.
-
-## Create QR codes
-
-Use **QR…** for styled SVG and PNG codes (including PNG 2×), or invoke the local versioned QR endpoint from another app. The same package owns structured barcode decoding. See [QR creation and protocol](docs/QR.md).
-
-## Shell / standalone migration
-
-The original code for file operations was extracted unmodified from [maxxxbond/pentad at d919cbb](https://github.com/maxxxbond/pentad/tree/d919cbbad847f3a42c56f28c730b0ede15f529d0/tools). See [provenance](docs/PROVENANCE.md). The regular Qt window and command line share the same operation catalog and launch the same isolated runner. The existing sidebar view imports `qs.features.sidebar` and shell services; copying it would not make a standalone program. Our Qt Widgets host needs only Qt Essentials. No Pentad configuration is consulted by the 32 public operations. Image and PDF compression return only smaller results; original files are kept.
-
-Only this standalone repository changes in this extraction. The combined 0.1.0a2 review candidate covers both QR surfaces and the file catalog; it is not a published release. Until the shell points to a pinned standalone version, its old helper remains in the upstream repository. Do not fork feature development into both copies: migrate the host using the versioned FileSession interface or isolated protocol v1, with parity checks, explicit host-only exceptions and no automatic replay of started writes. Not all upstream operations are exposed yet; branded workflows, network translation and shell-dependent UI are outside this first cut.
-
-### CLI
 ```sh
 pentad-tools run --protocol 1 <<'JSON'
 {"operation":"image.convert","inputs":["file:///absolute/path/picture.png"],"options":{"format":"webp"}}
 JSON
 ```
-See [protocol and lifecycle](docs/PROTOCOL.md), including the cancellable, namespaced host API. Tests: `python -m unittest discover -s tests -v` after installing the package. Run GUI tests headless with `QT_QPA_PLATFORM=offscreen`. [Validation scope](docs/VALIDATION.md).
 
-[GPL-3.0-only](LICENSE). The original upstream [trademark policy](TRADEMARK.md) and complete [third-party license inventory](LICENSES/) are retained byte-for-byte. See [NOTICE](NOTICE) and [third-party scope](docs/third-party/README.md) for what is actually bundled here.
+The answer is JSON too. See [the protocol](docs/PROTOCOL.md).
+
+## The Pentad family
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/assets/family.png">
+<img src="docs/assets/family-on-light.png" alt="The marks of the six pieces: Ring, Capture, Tools, Download, Greeter and Core" width="880">
+</picture>
+</p>
+
+[Pentad](https://github.com/maxxxbond/pentad) is a desktop shell for Hyprland. These are the pieces of it that have a repository of their own. You take the one you need.
+
+- [Ring](https://github.com/maxxxbond/pentad-ring): Your own actions in a round menu under the pointer.
+- [Capture](https://github.com/maxxxbond/pentad-capture): A screenshot editor.
+- **Tools**: Small jobs on files, in a window or from a script.
+- [Download](https://github.com/maxxxbond/pentad-downloader): Saves what a link points at. An extension for Pentad.
+- [Greeter](https://github.com/maxxxbond/pentad-greeter): A login screen for greetd. Experimental.
+- [Core](https://github.com/maxxxbond/pentad-core): The contracts the apps share. For developers.
+
+The marks are cut like the Pentad mark: straight cuts, clear gaps, light from the upper left. The palest stone in each one stands for your work.
+
+Technology should give us time back, not take it. That is the idea behind Pentad, and each piece is held to it: it does its one job and gets out of the way.
+
+## For developers
+
+After installing, run `python -m unittest discover -s tests -v`; add `QT_QPA_PLATFORM=offscreen` to test the window without a display. [What was checked](docs/VALIDATION.md) · [How this relates to the tools inside Pentad](docs/MIGRATION.md) · [Where the code comes from](docs/PROVENANCE.md)
+
+## License
+
+[GPL-3.0-only](LICENSE). Bundled work: see [NOTICE](NOTICE) and [third-party scope](docs/third-party/README.md). The name Pentad: see [TRADEMARK.md](TRADEMARK.md).
