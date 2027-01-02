@@ -259,6 +259,11 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual((folder/file.name).read_bytes(),file.read_bytes())
         self.no_work()
 
+    def test_password_prompt_before_the_7z_list(self):
+        listing="Path = a.txt\nSize = 3\nAttributes = A -rw-r--r--\nCRC = ED6F7A7A\n"
+        for prompt in ("","Enter password (will not be echoed):\n","\nEnter password:\n"):
+            self.assertEqual(list(archive._seven_records((prompt+listing).encode())),[("a.txt",False,3,"ED6F7A7A")],prompt)
+
     def test_native_failure_redaction_stdin_and_cancellation(self):
         fake=self.root/"7z"
         args_file=self.root/"fixture-args.json"

@@ -260,9 +260,8 @@ def _seven_records(data):
         text = data.decode('utf-8', 'strict').strip('\n')
     except UnicodeError:
         raise ToolError('Archive member names are not valid UTF-8') from None
-    prompt = 'Enter password (will not be echoed):\n'
-    if text.startswith(prompt):
-        text = text[len(prompt):]
+    # With encrypted names 7z asks for the password before the list; 7-Zip 26 shortened the wording.
+    text = re.sub(r'\AEnter password(?: \(will not be echoed\))?:\n+', '', text)
     if not text:
         return
     for block in text.split('\n\n'):
