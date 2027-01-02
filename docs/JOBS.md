@@ -1,6 +1,6 @@
 # Every job in detail
 
-Select a tool, drop files or choose **Add files**, set an option and press **Run**. Reorder inputs by dragging them within the list before merging PDFs. Work only starts on Run. Escape or closing the chooser does not submit a job. Cancel stops the isolated helper; generated files are placed alongside the first selected input and existing files are not overwritten. Checksum only reads. Open output folder only opens a file-manager window on request. The input list holds up to 100 distinct existing local files (the largest supported batch); an overflowing drop or selection leaves the current list and result unchanged. Split larger selections into batches. Individual tools can have lower limits, which still apply on Run.
+Select a tool, drop or choose files, set the options and press the button at the bottom. Reorder inputs by dragging them within the list before merging PDFs. Work only starts on that button. Escape or closing the chooser does not submit a job. Cancel stops the isolated helper; generated files are placed alongside the first selected input and existing files are not overwritten. Checksum only reads. Show in folder only opens a file-manager window on request. The input list holds up to 100 distinct existing local files (the largest supported batch); an overflowing drop or selection leaves the current list and result unchanged. Split larger selections into batches. Individual tools can have lower limits, which still apply.
 
 | Operation | Additional local programs |
 |---|---|
@@ -31,4 +31,4 @@ Vertical video exports 1080 × 1920 with centered crop or whole-image blurred ba
 
 ## Create QR codes
 
-Use **QR…** for styled SVG and PNG codes (including PNG 2×), or invoke the local versioned QR endpoint from another app. The same package owns structured barcode decoding. See [QR creation and protocol](QR.md).
+Open **QR code** for styled SVG and PNG codes (including PNG 2×), or invoke the local versioned QR endpoint from another app. The same package owns structured barcode decoding. See [QR creation and protocol](QR.md).

@@ -4,25 +4,82 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QProcess, QTimer, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QDialog, QFileDialog, QGridLayout, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget,
 )
 
+from .appearance import Button, font, icon, stylesheet
 from .cli import qr_argv
+from .controls import Segments, TextField
+from .density import DEFAULT as DEFAULT_DENSITY
+from .panel import box, label, scroll
 from .qr_catalog import theme_catalog
+from .system_appearance import SystemAppearance
 
 MAX_REPLY = 1_500_000
+
+
+INKS = (("foreground", "Code"), ("background", "Background"), ("gradient", "Gradient to"),
+        ("eyeOuter", "Corner ring"), ("eyeCenter", "Corner center"))
+FORMATS = {"png": ("PNG", 8), "png2": ("PNG", 16), "svg": ("SVG", 8)}
+
+
+class Preview(QWidget):
+    """The stage the code stands on. Empty, it shows the symbol of the tool."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("stage")
+        self.setAttribute(Qt.WA_StyledBackground)
+        self.setFixedHeight(240)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        self.code = QSvgWidget()
+        self.code.setAccessibleName("Generated QR code preview")
+        self.code.setFixedSize(208, 208)
+        layout.addWidget(self.code, 0, Qt.AlignmentFlag.AlignCenter)
+        self.code.hide()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.code.isHidden():
+            with QPainter(self) as p:
+                icon(p, "qr-code-2", self.window().colors["textMuted"], self.width()/2, self.height()/2, 52)
+
+
+class Ink(TextField):
+    """A color written as RRGGBB, with the color itself beside it."""
+
+    def __init__(self):
+        super().__init__(hint="RRGGBB")
+        self.setMaxLength(7)
+        self.setTextMargins(22, 0, 0, 0)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        color = QColor("#" + self.text().removeprefix("#"))
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QColor(self.window().colors["textMuted"]))
+            p.setBrush(color if color.isValid() else Qt.BrushStyle.NoBrush)
+            p.drawEllipse(12, (self.height()-16)//2, 16, 16)
 
 
 class QrDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Create QR code")
-        self.resize(540, 690)
+        self.resize(390, 680)
         self.setMinimumSize(310, 340)
+        self.setObjectName("tools")
+        self.setFont(font())
+        self.density = DEFAULT_DENSITY
+        # Follow the window that opened this one, or the system on its own.
+        self.own_appearance = not hasattr(parent, "appearance")
+        self.appearance = SystemAppearance(parent=self) if self.own_appearance else parent.appearance
+        self.colors = self.appearance.current.roles
         self.revision = 0
         self.matrix = None
         self.matrix_text = None
@@ -39,111 +96,121 @@ class QrDialog(QDialog):
         self.escalate = QTimer(self, singleShot=True, interval=5500)
         self.escalate.timeout.connect(self.force_stop)
         self.themes = theme_catalog()
-        outer = QVBoxLayout(self)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        outer.addWidget(scroll, 1)
-        page = QWidget()
-        scroll.setWidget(page)
-        layout = QVBoxLayout(page)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        form = QFormLayout()
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        layout.addLayout(form)
+        outer = box(self)
+        outer.setContentsMargins(16, 16, 16, 16)
+        area, layout = scroll()
+        layout.setSpacing(12)
+        outer.addWidget(area, 1)
         self.source = QPlainTextEdit()
         self.source.setAccessibleName("Text or URL for QR code")
         self.source.setPlaceholderText("Text or URL")
-        self.source.setMaximumHeight(96)
-        form.addRow("&Text", self.source)
-        self.theme = QComboBox()
-        self.theme.setAccessibleName("Design theme")
-        for theme in self.themes:
-            self.theme.addItem(theme["label"], theme["id"])
-        self.theme.addItem("Custom", "custom")
-        form.addRow("&Theme", self.theme)
-        self.custom = QPushButton("Customize style…")
+        self.source.setFont(font())
+        self.source.setTabChangesFocus(True)
+        self.source.setFixedHeight(76)
+        layout.addWidget(self.source)
+        self.stage = Preview()
+        self.preview = self.stage.code
+        layout.addWidget(self.stage)
+        self.theme = self.choice(layout, "Design", [(theme["id"], theme["label"]) for theme in self.themes] + [("custom", "Custom")])
+        self.custom = Button("Change the style", lambda: None, "quiet")
         self.custom.setCheckable(True)
         layout.addWidget(self.custom)
         self.advanced = QWidget()
-        advanced_form = QFormLayout(self.advanced)
-        advanced_form.setContentsMargins(0, 0, 0, 0)
-        advanced_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        advanced = box(self.advanced, 12)
         layout.addWidget(self.advanced)
         self.advanced.hide()
         self.custom.toggled.connect(self.advanced.setVisible)
-        self.shape = self.combo(advanced_form, "Module &shape", "Module shape", [("Square", "square"), ("Rounded", "rounded"), ("Dots", "dots")])
-        self.frame = self.combo(advanced_form, "&Frame", "Decorative frame", [("None", "none"), ("Outline", "outline"), ("Corners", "corners")])
-        self.eye = self.combo(advanced_form, "&Eyes", "Finder eyes", [("Square", "square"), ("Rounded", "rounded"), ("Ring", "ring"), ("Two-tone", "duotone")])
+        self.shape = self.choice(advanced, "Dots", [("square", "Square"), ("rounded", "Rounded"), ("dots", "Round")])
+        self.frame = self.choice(advanced, "Frame", [("none", "None"), ("outline", "Outline"), ("corners", "Corners")])
+        self.eye = self.choice(advanced, "Corners", [("square", "Square"), ("rounded", "Rounded"), ("ring", "Ring"), ("duotone", "Two-tone")])
         self.inks = {}
-        for key, label in (("foreground", "Foreground"), ("background", "Background"), ("gradient", "Gradient end (optional)"), ("eyeOuter", "Outer eye (optional)"), ("eyeCenter", "Center eye (optional)")):
-            field = QLineEdit()
-            field.setAccessibleName(label + " RGB hex")
-            field.setPlaceholderText("RRGGBB")
-            field.setMaxLength(7)
+        colors = QGridLayout()
+        colors.setHorizontalSpacing(8)
+        colors.setVerticalSpacing(12)
+        advanced.addLayout(colors)
+        for index, (key, name) in enumerate(INKS):
+            field = Ink()
+            field.setAccessibleName(name + " color, RGB hex")
             self.inks[key] = field
-            advanced_form.addRow(label, field)
-        self.preview = QSvgWidget()
-        self.preview.setAccessibleName("Generated QR code preview")
-        self.preview.setMinimumSize(180, 180)
-        self.preview.setMaximumSize(320, 320)
-        layout.addWidget(self.preview, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.preview.hide()
-        self.status = QLabel("Enter text to create a QR code.")
-        self.status.setWordWrap(True)
-        self.status.setTextFormat(Qt.TextFormat.PlainText)
+            cell = box(gap=4)
+            cell.addWidget(label(name))
+            cell.addWidget(field)
+            colors.addLayout(cell, index//2, index % 2)
+        layout.addStretch(1)
+        self.status = label("Enter text to create a QR code.")
         outer.addWidget(self.status)
         controls = QHBoxLayout()
+        controls.setSpacing(8)
         outer.addLayout(controls)
-        self.format = QComboBox()
-        self.format.setAccessibleName("Export format and size")
-        for label, item in (("PNG", ("PNG", 8)), ("PNG 2×", ("PNG", 16)), ("SVG", ("SVG", 8))):
-            self.format.addItem(label, item)
-        controls.addWidget(self.format)
-        self.cancel = QPushButton("Cancel")
-        self.cancel.clicked.connect(self.stop)
+        self.format = Segments([("png", "PNG"), ("png2", "PNG 2×"), ("svg", "SVG")], "Export format and size")
+        controls.addWidget(self.format, 3)
+        self.cancel = Button("Cancel", self.stop, "quiet")
         self.cancel.setEnabled(False)
-        controls.addWidget(self.cancel)
-        self.save = QPushButton("&Save…")
+        self.cancel.hide()
+        controls.addWidget(self.cancel, 2)
+        self.save = Button("Save…", self.choose_output, "primary")
         self.save.setEnabled(False)
-        self.save.clicked.connect(self.choose_output)
-        controls.addWidget(self.save)
+        controls.addWidget(self.save, 2)
+        # A preview takes a moment; only a job that drags on offers to stop.
+        self.slow = QTimer(self, singleShot=True, interval=1000)
+        self.slow.timeout.connect(lambda: self.waiting(True))
+        self.apply_density(self.appearance.density)
+        self.apply_theme(self.appearance.current)
+        self.appearance.changed.connect(self.apply_theme)
+        self.appearance.densityChanged.connect(self.apply_density)
         QShortcut(QKeySequence.StandardKey.Save, self, activated=self.choose_output)
-        self.set_theme(0)
+        self.set_theme(self.theme.currentText())
         self.source.setFocus(Qt.FocusReason.OtherFocusReason)
-        self.theme.currentIndexChanged.connect(self.set_theme)
+        self.theme.currentTextChanged.connect(self.set_theme)
         self.source.textChanged.connect(self.changed)
         for combo in (self.shape, self.frame, self.eye):
-            combo.currentIndexChanged.connect(self.customized)
+            combo.currentTextChanged.connect(self.customized)
         for field in self.inks.values():
             field.textEdited.connect(self.customized)
 
-    def combo(self, form, label, accessible, values):
-        combo = QComboBox()
-        combo.setAccessibleName(accessible)
-        for text, value in values:
-            combo.addItem(text, value)
-        form.addRow(label, combo)
-        return combo
+    def choice(self, layout, name, items):
+        segments = Segments(items, name)
+        cell = box(gap=4)
+        cell.addWidget(label(name))
+        cell.addWidget(segments)
+        layout.addLayout(cell)
+        return segments
 
-    def set_theme(self, index):
-        if index < len(self.themes):
-            theme = self.themes[index]
-            for key, combo in (("shape", self.shape), ("frame", self.frame), ("eye", self.eye)):
-                before = combo.blockSignals(True)
-                combo.setCurrentIndex(combo.findData(theme[key]))
-                combo.blockSignals(before)
+    def apply_density(self, d):
+        self.density = d
+        for widget in (*self.findChildren(Button), *self.findChildren(Segments), *self.findChildren(TextField)):
+            widget.set_density(d)
+        self.format.setFixedHeight(d.button)
+
+    def apply_theme(self, state):
+        self.colors = state.roles
+        self.setStyleSheet(stylesheet(self.colors))
+        self.update()
+
+    def waiting(self, shown):
+        self.slow.stop()
+        self.cancel.setVisible(shown)
+        self.save.setVisible(not shown)
+
+    def set_theme(self, name):
+        theme = next((theme for theme in self.themes if theme["id"] == name), None)
+        if theme:
+            for key, segments in (("shape", self.shape), ("frame", self.frame), ("eye", self.eye)):
+                before = segments.blockSignals(True)
+                segments.setCurrentText(theme[key])
+                segments.blockSignals(before)
             for key, field in self.inks.items():
                 field.setText(theme.get(key, ""))
         self.changed()
 
     def customized(self, *_):
         before = self.theme.blockSignals(True)
-        self.theme.setCurrentIndex(len(self.themes))
+        self.theme.setCurrentText("custom")
         self.theme.blockSignals(before)
         self.changed()
 
     def style(self):
-        return dict(shape=self.shape.currentData(), frame=self.frame.currentData(), eye=self.eye.currentData(), **{key: field.text().removeprefix("#").upper() for key, field in self.inks.items()})
+        return dict(shape=self.shape.currentText(), frame=self.frame.currentText(), eye=self.eye.currentText(), **{key: field.text().removeprefix("#").upper() for key, field in self.inks.items()})
 
     def changed(self, *_):
         text = self.source.toPlainText()
@@ -182,6 +249,7 @@ class QrDialog(QDialog):
         self.output.clear()
         self.overflow = False
         self.cancel.setEnabled(True)
+        self.slow.start()
         self.save.setEnabled(False)
         data = json.dumps(payload, ensure_ascii=True).encode("ascii")
         proc.started.connect(lambda: (proc.write(data), proc.closeWriteChannel()))
@@ -231,6 +299,7 @@ class QrDialog(QDialog):
         self.deadline.stop()
         self.escalate.stop()
         self.cancel.setEnabled(False)
+        self.waiting(False)
         proc.deleteLater()
         if self.closing:
             self.close()
@@ -261,7 +330,7 @@ class QrDialog(QDialog):
     def choose_output(self):
         if not self.rendered or self.job:
             return
-        fmt, scale = self.format.currentData()
+        fmt, scale = FORMATS[self.format.currentText()]
         rev = self.revision
         filename, _ = QFileDialog.getSaveFileName(self, "Save QR code", "qr-code." + fmt.lower(), f"{fmt} image (*.{fmt.lower()})")
         if filename and self.revision == rev:
@@ -296,6 +365,8 @@ class QrDialog(QDialog):
             self.stop()
             event.ignore()
         else:
+            if self.own_appearance:
+                self.appearance.close()
             event.accept()
 
     def reject(self):

@@ -1,84 +1,67 @@
-"""Desktop window; the child payload and result are identical to the CLI."""
+"""The Tools window. Only an explicit Run dispatches to the v1 runner."""
 
 from collections import Counter
 import json
 from pathlib import Path
-from PySide6.QtCore import QProcess, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from urllib.parse import unquote
+from PySide6.QtCore import QEvent, QProcess, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QApplication,
-    QComboBox,
-    QCheckBox,
-    QFileDialog,
-    QFormLayout,
-    QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QLineEdit,
-    QMainWindow,
-    QPlainTextEdit,
-    QProgressBar,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QApplication, QFileDialog, QListWidget, QListWidgetItem,
+    QMainWindow, QPlainTextEdit, QProgressBar, QWidget,
 )
-from .image_formats import COMPRESSION_FORMAT_LABEL
+from .appearance import Button, Stage, font, glyph, stylesheet, thumbnail
 from .catalog import TOOLS, validate_options
+from .controls import Form, option_text, popup
+from .image_formats import COMPRESSION_FORMAT_LABEL
+from .system_appearance import SystemAppearance
+from .qt_density import capture_native_style
+from .density import DEFAULT as DEFAULT_DENSITY
+from .theme import MODE_LABELS, MODES as APPEARANCE_MODES
 from .cli import runner_argv
+from .panel import QR, Catalog, Dial, MODES, box, fits, group_for, label, plausible, scroll
 
-# The form may hold files for switching tools, but never more than the
-# largest batch any visible owner operation can accept.
+# The window may hold files for switching tools, but never more than the
+# largest batch any visible operation can accept.
 MAX_GUI_INPUTS = max(spec.maximum for spec in TOOLS.values() if spec.gui)
+PANEL_WIDTH = 560
 
 
-def password_edit(value=""):
-    widget = QLineEdit(value)
-    # Qt counts UTF-16 code units; the validator applies the actual
-    # character/UTF-8 length limits instead of silently cutting a valid value.
-    widget.setMaxLength(1024)
-    widget.setEchoMode(QLineEdit.EchoMode.Password)
-    widget.setInputMethodHints(Qt.InputMethodHint.ImhHiddenText
-                               | Qt.InputMethodHint.ImhSensitiveData
-                               | Qt.InputMethodHint.ImhNoPredictiveText)
-    return widget
+def local_drop(mime):
+    """Reject the entire offer on ambiguity. Never confirm a source-side move."""
+    paths = []
+    for url in mime.urls():
+        if (not url.isValid() or not url.isLocalFile() or url.authority() not in ("", "localhost")
+                or url.hasQuery() or url.hasFragment()):
+            return []
+        try:
+            path = unquote(url.path(QUrl.FullyEncoded), errors="strict")
+        except UnicodeError:
+            return []
+        if not path.startswith("/") or "\0" in path:
+            return []
+        paths.append(path)
+    return paths
 
 
 class Inputs(QListWidget):
-    filesDropped = Signal(list)
-
     def __init__(self):
         super().__init__()
-        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.setDragDropMode(QAbstractItemView.InternalMove)
+        self.setDefaultDropAction(Qt.MoveAction)
+        self.setIconSize(QSize(32, 32))
         self.setAccessibleName("Files in processing order")
+        self.setAccessibleDescription("Alt+Up or Alt+Down to reorder. Delete to remove.")
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setTextElideMode(Qt.ElideMiddle)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls() and all(
-            u.isLocalFile() for u in event.mimeData().urls()
-        ):
-            event.acceptProposedAction()
-        else:
+        if event.source() is self:
             super().dragEnterEvent(event)
-
-    def dragMoveEvent(self, event):
-        if event.mimeData().hasUrls() and all(
-            u.isLocalFile() for u in event.mimeData().urls()
-        ):
-            event.acceptProposedAction()
         else:
-            super().dragMoveEvent(event)
-
-    def dropEvent(self, event):
-        if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if all(u.isLocalFile() for u in urls):
-                self.filesDropped.emit([u.toLocalFile() for u in urls])
-                event.acceptProposedAction()
-        else:
-            super().dropEvent(event)
+            event.ignore()  # Bubble external drops to the whole window.
 
 
 class Window(QMainWindow):
@@ -86,102 +69,140 @@ class Window(QMainWindow):
 
     def __init__(self, paths=()):
         super().__init__()
+        self.density=DEFAULT_DENSITY
+        self._density_updates=0
+        self._density_screen_handle=None
+        self.setObjectName("tools")
         self.setWindowTitle("Pentad Tools")
-        self.resize(620, 450)
-        self.setMinimumSize(335, 320)
+        self.resize(390, 760)
+        self.setMinimumSize(320, 360)
+        self.setAcceptDrops(True)
+        self.setFont(font())
+        self.setLayoutDirection(Qt.LeftToRight)
         self.job = None
         self.closing = False
         self.results = []
+        self.operation = ""
         self.page = QWidget()
-        self.setCentralWidget(self.page)
-        layout = QVBoxLayout(self.page)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(10)
-        # Keep the QR entry accessible without consuming a second full row
-        # on compact editing forms.
-        head = QHBoxLayout()
-        layout.addLayout(head)
-        self.tool = QComboBox()
-        self.tool.setAccessibleName("Tool")
-        for spec in TOOLS.values():
-            if spec.gui:
-                self.tool.addItem(spec.label, spec.id)
-        self.tool.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        head.addWidget(self.tool, 1)
-        self.option = QComboBox()
-        head.addWidget(self.option)
-        self.extra_panel = QWidget()
-        self.extra_form = QFormLayout(self.extra_panel)
-        self.extra_form.setContentsMargins(0, 0, 0, 0)
-        self.extra_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.extra_widgets = {}
-        self.password_confirmation = None
-        layout.addWidget(self.extra_panel)
-        files = QHBoxLayout()
-        layout.addLayout(files)
-        self.count = QLabel("Inputs")
-        files.addWidget(self.count, 1)
-        self.add = QPushButton("Add files…")
-        self.remove = QPushButton("Remove")
-        files.addWidget(self.remove)
-        files.addWidget(self.add)
-        self.qr_button = QPushButton("&QR…")
-        self.qr_button.setAccessibleName("Create QR code")
-        self.qr_button.setToolTip("Create a styled QR code")
-        self.qr_button.clicked.connect(self.create_qr)
-        files.addWidget(self.qr_button)
+        # A tiled or maximized window keeps the panel at a readable width.
+        self.page.setMaximumWidth(PANEL_WIDTH)
+        holder = QWidget()
+        centered = box(holder, gap=0, horizontal=True)
+        centered.addStretch(1)
+        centered.addWidget(self.page, 1000)
+        centered.addStretch(1)
+        self.setCentralWidget(holder)
+        layout = box(self.page)
+        layout.setContentsMargins(8, 8, 8, 8)
+
+        self.header = QWidget()
+        head = box(self.header, horizontal=True)
+        self.head_layout=head
+        self.back = Button("Back to tools", self.go_back, "icon", "arrow-back")
+        head.addWidget(self.back)
+        self.title = label(role="heading")
+        head.addWidget(self.title, 1)
+        layout.addWidget(self.header)
+
+        self.selection = QWidget()
+        files = box(self.selection, gap=4)
+        self.files_layout=files
         self.inputs = Inputs()
-        layout.addWidget(self.inputs, 1)
-        self.state = QLabel()
-        self.state.setWordWrap(True)
-        self.state.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.state)
+        files.addWidget(self.inputs)
+        self.inputs.itemSelectionChanged.connect(self.update_buttons)
+        self.inputs.model().rowsMoved.connect(self.refresh)
+        buttons = box(gap=4, horizontal=True)
+        self.file_buttons_layout=buttons
+        self.count = label()
+        buttons.addWidget(self.count, 1)
+        self.add = Button("Add", self.pick, "small")
+        self.remove = Button("Remove", self.remove_files, "small")
+        self.clear = Button("Clear", self.clear_files, "small")
+        for button in (self.add, self.remove, self.clear):
+            buttons.addWidget(button)
+        files.addLayout(buttons)
+        layout.addWidget(self.selection)
+        self.notice = label(role="error")
+        self.notice.hide()
+        layout.addWidget(self.notice)
+        self.catalog = Catalog(self.choose, self.pick, self.toggle_theme)
+        layout.addWidget(self.catalog, 1)
+        self.editor, content = scroll()
+        self.content_layout=content
+        layout.addWidget(self.editor, 1)
+        content.setSpacing(12)
+        self.drop = Button("Drop files here", self.pick, "landing", "input", "or choose local files")
+        content.addWidget(self.drop)
+        self.stage = Stage()
+        content.addWidget(self.stage)
+        self.dial = Dial(self.choose)
+        content.addWidget(self.dial)
+        self.form = Form()
+        self.form.changed.connect(self.refresh)
+        content.addWidget(self.form)
+        self.state = label()
+        content.addWidget(self.state)
+        self.result = QPlainTextEdit()
+        self.result.setReadOnly(True)
+        self.result.setTabChangesFocus(True)
+        self.result.setAcceptDrops(False)
+        self.result.setFixedHeight(112)
+        self.result.setAccessibleName("Result")
+        content.addWidget(self.result)
+        # A tall window leaves its spare room below, not between the labels.
+        content.addStretch(1)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.setTextVisible(False)
-        self.progress.hide()
+        self.progress.setFixedHeight(4)
         layout.addWidget(self.progress)
-        self.result = QPlainTextEdit()
-        self.result.setReadOnly(True)
-        self.result.setMaximumHeight(74)
-        self.result.setAccessibleName("Result")
-        self.result.hide()
-        layout.addWidget(self.result)
-        foot = QHBoxLayout()
-        layout.addLayout(foot)
-        self.openDir = QPushButton("Open output folder")
-        self.openDir.hide()
-        foot.addWidget(self.openDir)
-        foot.addStretch()
-        self.cancel = QPushButton("Cancel")
+        # What to press next stays in one place, under the options.
+        self.foot = QWidget()
+        foot = box(self.foot, horizontal=True)
+        self.foot_layout = foot
+        self.run = Button("Run", self.start, "primary")
+        self.openDir = Button("Show in folder", self.open_folder, "primary")
+        self.cancel = Button("Cancel", self.stop, "primary")
+        for button in (self.run, self.openDir, self.cancel):
+            foot.addWidget(button, 1)
+        layout.addWidget(self.foot)
+        self.reveal = QTimer(self)
+        self.reveal.setSingleShot(True)
+        self.reveal.timeout.connect(self.reveal_outcome)
+        self.progress.hide()
         self.cancel.hide()
-        foot.addWidget(self.cancel)
-        self.run = QPushButton("Run")
-        self.run.setDefault(True)
-        foot.addWidget(self.run)
-        self.add.clicked.connect(self.pick)
-        self.remove.clicked.connect(self.remove_files)
-        self.inputs.filesDropped.connect(self.add_files)
-        self.inputs.itemSelectionChanged.connect(self.update_buttons)
-        self.run.clicked.connect(self.start)
-        self.cancel.clicked.connect(self.stop)
-        self.openDir.clicked.connect(self.open_folder)
-        self.tool.currentIndexChanged.connect(self.choose)
         QShortcut(QKeySequence.StandardKey.Open, self, activated=self.pick)
+        QShortcut(QKeySequence.StandardKey.Find, self, activated=self.find)
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.start)
-        QShortcut(QKeySequence("Delete"), self.inputs, activated=self.remove_files)
-        self.option.currentTextChanged.connect(self.refresh)
-        QShortcut(
-            QKeySequence("Alt+Up"), self.inputs, activated=lambda: self.move_current(-1)
-        )
-        QShortcut(
-            QKeySequence("Alt+Down"),
-            self.inputs,
-            activated=lambda: self.move_current(1),
-        )
-        self.inputs.model().rowsMoved.connect(self.refresh)
-        self.choose()
+        for key, slot in (("Delete", self.remove_files), ("Alt+Up", lambda: self.move_current(-1)),
+                          ("Alt+Down", lambda: self.move_current(1))):
+            shortcut = QShortcut(QKeySequence(key), self.inputs, activated=slot)
+            shortcut.setContext(Qt.WidgetShortcut)
+        self.appearance = SystemAppearance(parent=self)
+        self.appearance.changed.connect(self.apply_theme)
+        self.appearance.densityChanged.connect(self.apply_density)
+        self.apply_density(self.appearance.density)
+        self.apply_theme(self.appearance.current)
+        self.refresh()
         self.add_files(paths)
+        self.catalog.search.setFocus()
+
+    @property
+    def option(self):
+        """The control of the action's main option, or None."""
+        return self.form.controls.get(self.spec().option) if self.operation else None
+
+    @property
+    def options(self):
+        return getattr(self.option, "buttons", [])
+
+    @property
+    def value(self):
+        return self.option.currentText() if self.option is not None else ""
+
+    @property
+    def qr_button(self):
+        return self.catalog.rows["QR code"]
 
     def create_qr(self):
         from .qr_dialog import QrDialog
@@ -192,209 +213,370 @@ class Window(QMainWindow):
         finally:
             dialog.deleteLater()
 
-    def spec(self):
-        return TOOLS[self.tool.currentData()]
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_preview()
 
-    def choose(self):
-        spec = self.spec()
-        blocked = self.option.blockSignals(True)
-        try:
-            self.option.clear()
-            self.option.setEditable(spec.primary_kind == "size")
-            self.option.addItems(spec.choices)
-            if self.option.isEditable():
-                self.option.lineEdit().setMaxLength(5)
-        finally:
-            self.option.blockSignals(blocked)
-        self.option.setAccessibleName(spec.option or "Options")
-        self.option.setToolTip(spec.option.capitalize())
-        while self.extra_form.rowCount():
-            self.extra_form.removeRow(0)
-        self.extra_widgets = {}
-        self.password_confirmation = None
-        for field in spec.extra:
-            if field.kind == "choice":
-                widget = QComboBox()
-                widget.addItems(field.choices)
-                widget.setCurrentText(field.default)
-                widget.currentTextChanged.connect(self.refresh)
-            elif field.kind == "boolean":
-                widget = QCheckBox()
-                widget.setChecked(field.default)
-                widget.toggled.connect(self.refresh)
-            else:
-                widget = password_edit(field.default) if field.kind == "secret" else QLineEdit(field.default)
-                if field.kind != "secret":
-                    widget.setMaxLength(1000 if field.kind == "pages" else 200)
-                widget.setPlaceholderText(
-                    {
-                        "pixels": "Pixels",
-                        "pages": "1-3, 5, 8-",
-                        "time": "0:00",
-                        "language": "eng+ukr",
-                        "hash": "Hexadecimal",
-                    }.get(field.kind, "")
-                )
-                widget.textChanged.connect(self.refresh)
-            label = field.label or field.id.capitalize()
-            widget.setAccessibleName(label)
-            self.extra_form.addRow(label, widget)
-            self.extra_widgets[field.id] = widget
-        if spec.id == "pdf.lock":
-            # Confirmation is a form-only safety check. The runner receives
-            # one user password and never receives or stores the confirmation.
-            self.password_confirmation = password_edit()
-            self.password_confirmation.setAccessibleName("Confirm new password")
-            self.password_confirmation.textChanged.connect(self.refresh)
-            self.extra_form.addRow("Confirm new password", self.password_confirmation)
-        self.extra_panel.setVisible(bool(spec.extra))
+    def fit_preview(self):
+        rows = min(3 if self.height() >= 500 else 2, self.inputs.count())
+        d=self.density
+        self.inputs.setFixedHeight(rows*d.list_row+4)
+        # The preview gives its height to the options, so they stay in sight.
+        gaps=d.section_gap*3+d.gap_y*4+2*d.editor
+        room=(self.height()-gaps-self.dial.height()-2*d.button-d.chip-rows*d.list_row-44
+              -(self.form.sizeHint().height() if self.operation else 0))
+        self.stage.setVisible(bool(self.operation) and rows > 0 and room >= 96)
+        self.stage.setFixedHeight(max(96,min(220,round((min(self.width(),PANEL_WIDTH)-2*d.editor)*.56),room)))
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        handle=self.windowHandle()
+        if handle is not None and handle is not self._density_screen_handle and hasattr(self,'appearance'):
+            if self._density_screen_handle is not None:
+                try:self._density_screen_handle.screenChanged.disconnect(self.appearance.geometry_changed)
+                except (TypeError,RuntimeError):pass
+            self._density_screen_handle=handle
+            handle.screenChanged.connect(self.appearance.geometry_changed)
+
+    def event(self,event):
+        if event.type()==getattr(QEvent,'DevicePixelRatioChange',None) and hasattr(self,'appearance'):
+            self.appearance.geometry_changed()
+        return super().event(event)
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type()==QEvent.StyleChange and hasattr(self,'appearance'):
+            self.appearance.style_changed()
+
+    def apply_density(self,d):
+        if d==self.density:return
+        before=self.density
+        self.density=d;self._density_updates+=1
+        pad=d.editor if self.operation else d.outer
+        self.page.layout().setContentsMargins(pad,pad,pad,pad)
+        self.page.layout().setSpacing(d.gap_y)
+        self.head_layout.setSpacing(d.gap_x)
+        if hasattr(self,"heading_layout"):self.heading_layout.setSpacing(d.gap_x)
+        self.files_layout.setSpacing(d.tight_y);self.file_buttons_layout.setSpacing(d.tight_x)
+        self.content_layout.setSpacing(d.section_gap)
+        self.foot_layout.setSpacing(d.gap_x)
+        self.form.set_density(d)
+        self.catalog.apply_density(d)
+        for button in self.findChildren(Button): button.set_density(d)
+        self.fit_preview()
+        # Keep geometry-only changes local to the three native input widgets;
+        # avoid repolishing the entire drawer when a desktop density changes.
+        if before.inner!=d.inner:
+            self.catalog.search.setStyleSheet(f'QLineEdit {{ padding: 0 {d.inner+4}px; }}')
+            self.result.setStyleSheet(f'QPlainTextEdit {{ padding: {d.inner}px; }}')
+        if (before.inner,before.list_row)!=(d.inner,d.list_row):
+            self.inputs.setStyleSheet(f'QListWidget::item {{ height: {d.list_row}px; padding: 0 {d.inner}px; }}')
+
+    def use_theme(self, name):
+        self.appearance.set_mode(name)
+
+    def apply_theme(self, state):
+        self.colors = state.roles
+        self.dark = state.scheme == "dark"
+        self.catalog.theme.symbol = "light-mode" if self.dark else "dark-mode"
+        hint = f"Appearance: {MODE_LABELS[state.mode]} ({state.scheme}{', high contrast' if state.high_contrast else ''})"
+        self.catalog.theme.setAccessibleName(hint)
+        self.catalog.theme.setToolTip(hint)
+        self.setStyleSheet(stylesheet(self.colors))
+        # Keep raster previews intact while repainting theme-owned file glyphs.
+        for i in range(self.inputs.count()):
+            item = self.inputs.item(i)
+            if not item.data(Qt.UserRole+2):
+                item.setIcon(QIcon(QPixmap.fromImage(glyph("input", self.colors["textMuted"], 20))))
+        self.update()
+
+    def toggle_theme(self):
+        # One compact affordance, explicit modes; no new persistent controls.
+        popup(self.catalog.theme, "Appearance mode",
+              [(mode, MODE_LABELS[mode]) for mode in APPEARANCE_MODES],
+              self.appearance.mode, self.use_theme)
+
+    def find(self):
+        if not self.job:
+            self.go_back()
+            self.catalog.search.setFocus(Qt.ShortcutFocusReason)
+            self.catalog.search.selectAll()
+
+    def keyPressEvent(self, event):
+        if event.key() != Qt.Key_Escape:
+            super().keyPressEvent(event)
+        elif self.job:
+            self.stop()
+        elif self.operation:
+            self.go_back()
+        else:
+            self.catalog.filter("All")
+
+    def go_back(self):
+        if self.job:
+            return
+        self.operation = ""
         self.refresh()
+        self.catalog.search.setFocus(Qt.BacktabFocusReason)
 
-    def option_values(self):
-        spec = self.spec()
-        options = {spec.option: self.option.currentText()} if spec.option else {}
-        options.update(
-            {
-                name: (
-                    widget.currentText()
-                    if isinstance(widget, QComboBox)
-                    else (
-                        widget.isChecked()
-                        if isinstance(widget, QCheckBox)
-                        else widget.text()
-                    )
-                )
-                for name, widget in self.extra_widgets.items()
-            }
-        )
-        return options
+    def choose(self, op, preset="", focus=True):
+        if self.job:
+            return
+        if op == QR:
+            self.create_qr()
+            return
+        if self.operation == op and not preset:
+            self.dial.modes[op].setChecked(True)
+            return
+        if self.operation != op:
+            self.operation = op
+            self.form.build(TOOLS[op])
+        if preset:
+            blocked = self.form.blockSignals(True)
+            self.option.setCurrentText(preset)
+            self.form.blockSignals(blocked)
+        self.refresh()
+        if focus:
+            self.editor.verticalScrollBar().setValue(0)
+            (self.dial.modes[op] if self.inputs.count() else self.drop).setFocus(Qt.TabFocusReason)
 
-    def option_problem(self, values=None):
-        spec = self.spec()
-        values = self.option_values() if values is None else values
+    def spec(self):
+        return TOOLS[self.operation]
+
+    def paths(self):
+        return [Path(self.inputs.item(i).data(Qt.UserRole)) for i in range(self.inputs.count())]
+
+    def status(self, text, role="caption"):
+        self.state.setText(text)
+        self.state.setProperty("role", role)
+        self.state.style().unpolish(self.state)
+        self.state.style().polish(self.state)
+
+    def option_problem(self, values):
         try:
-            validate_options(spec, values)
+            validate_options(self.spec(), values)
         except ValueError as error:
             return str(error)
-        if self.password_confirmation is not None:
-            confirmation = self.password_confirmation.text()
+        if self.form.confirmation is not None:
+            confirmation = self.form.confirmation.text()
             if not confirmation:
                 return "Confirm the new password"
             if confirmation != values.get("password"):
                 return "The passwords do not match"
         return ""
 
-    def update_option_visibility(self, values=None):
-        spec = self.spec()
-        values = self.option_values() if values is None else values
-        fields = spec.fields
-        self.option.setVisible(bool(spec.option and fields[0].active(values)))
-        for field in spec.extra:
-            self.extra_form.setRowVisible(
-                self.extra_widgets[field.id], field.active(values)
-            )
-
-    def missing_backends(self, spec, values=None):
-        names = [self.inputs.item(i).data(Qt.ItemDataRole.UserRole)
-                 for i in range(self.inputs.count())]
-        return spec.missing(values=self.option_values() if values is None else values, names=names)
+    def missing_backends(self, values):
+        return self.spec().missing(values=values, names=[str(path) for path in self.paths()])
 
     def refresh(self, *_):
-        spec = self.spec()
-        values = self.option_values()
-        self.update_option_visibility(values)
-        count = self.inputs.count()
-        missing = self.missing_backends(spec, values)
-        problem = self.option_problem(values)
-        self.count.setText(f"Files · {count}" if count else "Files")
-        if missing:
-            hint = "Requires " + ", ".join(missing) + " for this tool."
-        elif not count:
-            hint = "Add local files or drop them here."
-        elif count < spec.minimum:
-            hint = f"Add at least {spec.minimum} files. Drag to set their order."
-        elif count > spec.maximum:
-            hint = f"This tool accepts at most {spec.maximum} files."
-        elif problem:
-            hint = problem
-        elif spec.id == "image.compress":
-            hint = f"Keeps the image format ({COMPRESSION_FORMAT_LABEL}). Choose Convert for other formats. Originals are kept."
-        elif spec.id == "pdf.lock":
-            hint = "Creates a protected copy; keep the password somewhere safe. The original is kept."
-        elif spec.id == "pdf.unlock":
-            hint = "Creates an unprotected copy. The protected original is kept."
-        elif spec.id == "archive.extract":
-            hint = "Extracts into a new folder; links and unsafe paths are rejected. Originals are kept."
-        elif spec.id == "archive.create":
-            hint = "Packs selected files into a new archive; originals are kept."
-        elif spec.id == "media.vertical":
-            hint = "Exports a 9:16 copy with optional plain caption; originals are kept."
-        elif spec.id in ("media.subtitles", "media.silence"):
-            hint = "Local processing requires the small Whisper model already cached; no download."
-        else:
-            hint = (
-                "Reads files without modifying them."
-                if spec.read_only
-                else "Creates new results next to the first input; originals are kept."
-            )
-        self.state.setText(hint)
+        self.reveal.stop()
+        self.notice.hide()
         self.results = []
+        self.result.clear()
         self.result.hide()
         self.openDir.hide()
+        paths = self.paths()
+        count = len(paths)
+        editing = bool(self.operation)
+        pad = self.density.editor if editing else self.density.outer
+        self.page.layout().setContentsMargins(pad, pad, pad, pad)
+        self.catalog.setVisible(not editing)
+        self.header.setVisible(editing)
+        self.editor.setVisible(editing)
+        self.foot.setVisible(editing)
+        self.run.setVisible(editing and not self.job)
+        self.selection.setVisible(bool(count))
+        total = sum(self.inputs.item(i).data(Qt.UserRole+1) for i in range(count))
+        size = f"{total/1024:.1f} KB" if total < 1024**2 else f"{total/1024**2:.1f} MB"
+        self.count.setText(("1 file" if count == 1 else f"{count} files") + " · " + size)
+        if not editing:
+            self.fit_preview()
+            self.update_buttons()
+            self.stage.display(None, "input", "")
+            self.catalog.paths = paths
+            self.catalog.filter("All")
+            return
+        spec = self.spec()
+        self.form.show_active()
+        self.fit_preview()
+        values = self.form.values()
+        missing = self.missing_backends(values)
+        problem = self.option_problem(values)
+        title, _, _, symbol, _ = group_for(spec.id)
+        self.title.setText(title)
+        self.drop.setVisible(not count)
+        self.run.kind = "primary"
+        self.dial.show_actions(spec.id, paths)
+        verb = MODES[spec.id][2]
+        if count > 1 and spec.id not in ("pdf.merge", "image.pdf", "archive.create"):
+            verb += f" {count} files"
+        self.run.setText(verb)
+        self.run.setAccessibleName(verb)
+        if paths:
+            self.stage.display(paths[0], symbol, self.outcome(paths, values, verb),
+                               self.value if spec.option == "transform" else "")
+        if missing:
+            self.status("Requires " + ", ".join(missing) + " for this action.", "error")
+        elif not plausible(spec, paths):
+            self.status("Incompatible selection. Remove files or choose another action.", "error")
+        elif not count:
+            self.status("Choose a file to continue.")
+        elif count < spec.minimum:
+            self.status("Add at least two PDFs. Drag to reorder or use Alt+Up and Alt+Down.")
+        elif count > spec.maximum:
+            self.status("This action takes one file at a time." if spec.maximum == 1 else
+                        f"This action takes up to {spec.maximum} files.", "error")
+        elif problem:
+            self.status(problem + ".")
+        else:
+            self.status(self.promise(spec))
         self.update_buttons(missing, problem)
 
-    def update_buttons(self, missing=None, problem=None):
+    def outcome(self, paths, values, verb):
+        """What goes in and what comes out, in a few words for the preview."""
         spec = self.spec()
-        ready = self.job is None and spec.minimum <= self.inputs.count() <= spec.maximum
-        # A refresh already checked the same tool. Selection/busy updates still
-        # check live availability when a valid job could actually start.
-        self.run.setEnabled(
-            ready
-            and not (self.option_problem() if problem is None else problem)
-            and not (self.missing_backends(spec) if missing is None else missing)
-        )
-        self.remove.setEnabled(self.job is None and bool(self.inputs.selectedItems()))
+        before = paths[0].suffix[1:].upper()[:12] or "File"
+        if len(paths) > 1:
+            before = f"{len(paths)} files"
+        after = verb
+        if spec.id == "image.resize" and values["mode"] != "side":
+            after = f"{values['width'] or '?'} × {values['height'] or '?'}"
+        elif spec.option:
+            after = option_text(self.value, f"{spec.id}.{spec.option}")
+            if spec.option in ("size", "width") and self.value.isdigit() and spec.id != "media.fit":
+                after = ("Max " if spec.option == "size" else "") + self.value + " px"
+            elif spec.id == "pdf.split":
+                after = after.lower() + " each" if self.value != "1" else "single pages"
+        return f"{before}  →  {after}"
+
+    @staticmethod
+    def promise(spec):
+        if spec.read_only or spec.id == "pdf.text":
+            return "Reads files without modifying them."
+        return {
+            "image.compress": f"Keeps the image format ({COMPRESSION_FORMAT_LABEL}). Choose Convert for other formats.",
+            "pdf.lock": "Creates a protected copy. Keep the password somewhere safe.",
+            "pdf.unlock": "Creates an unprotected copy. The protected original is kept.",
+            "archive.extract": "Extracts into a new folder. Links and unsafe paths are rejected.",
+            "archive.create": "Packs the files into a new archive. Originals stay unchanged.",
+            "media.vertical": "Exports a 9:16 copy. Originals stay unchanged.",
+            "media.subtitles": "Works on this computer with the small Whisper model already cached. Nothing is downloaded.",
+            "media.silence": "Works on this computer with the small Whisper model already cached. Nothing is downloaded.",
+        }.get(spec.id, "Saves beside the first file. Originals stay unchanged.")
+
+    def update_buttons(self, missing=None, problem=None):
+        self.remove.setEnabled(not self.job and bool(self.inputs.selectedItems()))
+        ready = False
+        if self.operation and not self.job:
+            spec, paths = self.spec(), self.paths()
+            ready = spec.minimum <= len(paths) <= spec.maximum and plausible(spec, paths)
+        if ready:
+            # A refresh already checked this action. Selection and busy updates
+            # still look at live availability when a job could actually start.
+            values = self.form.values()
+            ready = not (self.option_problem(values) if problem is None else problem) and not (
+                self.missing_backends(values) if missing is None else missing)
+        self.run.setEnabled(ready)
 
     def pick(self):
         if self.job:
             return
-        spec = self.spec()
-        pattern = " ".join("*." + e for e in spec.extensions)
-        filt = (
-            ("Matching files (" + pattern + ");;All files (*)")
-            if pattern
-            else "All files (*)"
-        )
-        files, _ = QFileDialog.getOpenFileNames(self, "Add files", "", filt)
+        extensions = self.spec().extensions if self.operation else ()
+        pattern = " ".join("*." + e for e in extensions)
+        filt = f"Matching files ({pattern});;All files (*)" if pattern else "All files (*)"
+        files, _ = QFileDialog.getOpenFileNames(self, "Choose files", "", filt)
         self.add_files(files)
+
+    def reject_files(self):
+        self.notice.setText("Choose local files only. No files were added.")
+        self.notice.show()
+
+    def dragEnterEvent(self, event):
+        paths = local_drop(event.mimeData())
+        if self.job or not event.possibleActions() & Qt.CopyAction or not paths:
+            event.ignore()
+            return
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+        if not self.operation:
+            self.catalog.preview([Path(p) for p in paths])
+        else:
+            self.notice.setText("Release to add files. Review the selection before running.")
+            self.notice.show()
+
+    def dragMoveEvent(self, event):
+        if self.job or not event.possibleActions() & Qt.CopyAction:
+            event.ignore()
+            return
+        if not self.operation:
+            self.catalog.target_at(self.catalog.mapFrom(self, event.position().toPoint()))
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+
+    def dragLeaveEvent(self, event):
+        self.catalog.end_preview()
+        self.notice.hide()
+
+    def dropEvent(self, event):
+        paths = local_drop(event.mimeData())
+        target = self.catalog.target_at(self.catalog.mapFrom(self, event.position().toPoint()))
+        self.dragLeaveEvent(event)
+        if not self.job and event.possibleActions() & Qt.CopyAction and paths and self.add_files(paths):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+            if target and fits(TOOLS[target[0]], self.paths()):
+                self.choose(*target)
+        else:
+            event.ignore()
 
     def add_files(self, paths):
         if self.job or not paths:
-            return
-        known = {
-            self.inputs.item(i).data(Qt.ItemDataRole.UserRole)
-            for i in range(self.inputs.count())
-        }
-        pending = []
-        for source in paths:
-            p = Path(source).expanduser().absolute()
-            name = str(p)
-            if name in known or not p.is_file():
-                continue
-            if len(known) >= MAX_GUI_INPUTS:
-                self.state.setText(f"Up to {MAX_GUI_INPUTS} files at a time. No files were added; split the selection into batches.")
-                return
-            pending.append(p)
-            known.add(name)
-        # Admit the whole valid batch before touching the list. An overflowing
-        # drop cannot add some files or clear an existing result/draft.
+            return False
+        known = set(self.paths())
+        try:
+            pending = list(dict.fromkeys(Path(source).absolute() for source in paths))
+            if len(known.union(pending)) > MAX_GUI_INPUTS:
+                self.notice.setText(f"Up to {MAX_GUI_INPUTS} files at a time. No files were added.")
+                self.notice.show()
+                return False
+            for path in pending:
+                str(path).encode("utf-8")
+                if not path.is_file():
+                    self.reject_files()
+                    return False
+        except (OSError, ValueError, RuntimeError):
+            self.reject_files()
+            return False
         for p in pending:
-            item = QListWidgetItem(p.name)
-            item.setToolTip(str(p))
-            item.setData(Qt.ItemDataRole.UserRole, str(p))
-            self.inputs.addItem(item)
+            if p not in known:
+                item = QListWidgetItem(p.name)
+                item.setData(Qt.UserRole, str(p))
+                try:
+                    size = p.stat().st_size
+                    # Decode just the first input, never a whole dropped batch.
+                    preview = thumbnail(p) if self.inputs.count() == 0 else None
+                except OSError:
+                    size, preview = 0, None
+                item.setData(Qt.UserRole+1, size)
+                has_preview = preview is not None and not preview.isNull()
+                item.setData(Qt.UserRole+2, has_preview)
+                if has_preview:
+                    item.setIcon(QIcon(QPixmap.fromImage(preview)))
+                else:
+                    item.setIcon(QIcon(QPixmap.fromImage(glyph("input", self.colors["textMuted"], 20))))
+                item.setData(Qt.AccessibleDescriptionRole, str(p))
+                self.inputs.addItem(item)
         self._disambiguate()
-        self.refresh()
+        if self.operation and not plausible(self.spec(), self.paths()):
+            self.go_back()
+        else:
+            self.refresh()
+        return True
+
+    def clear_files(self):
+        if not self.job:
+            self.inputs.clear()
+            self.refresh()
 
     def _disambiguate(self):
         items = [self.inputs.item(i) for i in range(self.inputs.count())]
@@ -426,49 +608,36 @@ class Window(QMainWindow):
         self.refresh()
 
     def set_busy(self, busy):
-        for widget in (self.tool, self.option, self.extra_panel, self.add, self.inputs):
+        for widget in (self.header, self.editor, self.selection):
             widget.setEnabled(not busy)
         self.cancel.setVisible(busy)
         self.cancel.setEnabled(busy)
         self.progress.setVisible(busy)
+        self.run.setVisible(not busy)
         self.update_buttons()
+        if busy:
+            self.cancel.setFocus()
 
     def start(self):
-        if self.job or not self.run.isEnabled():
+        if self.job or not self.operation or not self.run.isEnabled():
             return
         spec = self.spec()
-        uris = [
-            Path(self.inputs.item(i).data(Qt.ItemDataRole.UserRole)).as_uri()
-            for i in range(self.inputs.count())
-        ]
-        data = json.dumps(
-            {
-                "operation": spec.id,
-                "inputs": uris,
-                "options": validate_options(spec, self.option_values()),
-            },
-            ensure_ascii=True,
-        ).encode()
-        # Keep the password in the dispatch buffer only; never in a draft
-        # or visible field after starting. Signal blocking avoids refreshing
-        # the form or clearing the result mid-dispatch.
-        for field in spec.extra:
-            if field.kind == "secret":
-                widget = self.extra_widgets[field.id]
-                blocked = widget.blockSignals(True)
-                widget.clear()
-                widget.blockSignals(blocked)
-        if self.password_confirmation is not None:
-            blocked = self.password_confirmation.blockSignals(True)
-            self.password_confirmation.clear()
-            self.password_confirmation.blockSignals(blocked)
-        self.result.hide()
-        self.results = []
-        self.openDir.hide()
-        self.state.setText("Working…")
+        uris = [path.as_uri() for path in self.paths()]
+        try:
+            options = validate_options(spec, self.form.values())
+        except ValueError:
+            return
+        data = json.dumps({"operation": spec.id, "inputs": uris, "options": options},
+                          ensure_ascii=True).encode()
+        del options
+        self.refresh()
+        if not self.run.isEnabled():
+            return
+        # Keep a password in the dispatch buffer only, never in a visible field.
+        self.form.clear_secrets()
+        self.status("Working…")
         proc = QProcess(self)
         self.job = proc
-
         def ready():
             nonlocal data
             try:
@@ -507,6 +676,8 @@ class Window(QMainWindow):
             return
         try:
             answer = json.loads(bytes(proc.readAllStandardOutput()))
+            if not isinstance(answer, dict):
+                raise ValueError("Invalid file tool response")
         except (ValueError, UnicodeError):
             answer = {
                 "ok": False,
@@ -517,21 +688,33 @@ class Window(QMainWindow):
         self.set_busy(False)
         if answer.get("ok"):
             self.results = answer.get("outputs") or []
-            self.state.setText(
-                answer.get("summary")
-                or (f"Saved {len(self.results)} file(s)." if self.results else "Done.")
-            )
+            count = len(self.results)
+            summary = "Saved 1 file." if count == 1 else f"Saved {count} files."
+            self.status(answer.get("summary") or (summary if count else "Done."), "success")
             display = answer.get("text") or "\n".join(
                 QUrl(item["uri"]).toLocalFile() for item in self.results
             )
+            self.result.setFixedHeight(48 if self.results and len(self.results) == 1 else 112)
             self.result.setPlainText(display)
             self.result.setVisible(bool(display))
             self.openDir.setVisible(bool(self.results))
         else:
-            self.state.setText(answer.get("reason") or "File operation failed")
+            self.status(answer.get("reason") or "File operation failed",
+                        "caption" if answer.get("cancelled") else "error")
+        if self.results:
+            self.run.kind = "quiet"
+            self.run.setText("Run again")
+            self.run.setAccessibleName("Run again")
+            first = Path(QUrl(self.results[0]["uri"]).toLocalFile())
+            self.stage.display(first, group_for(self.operation)[3], "Done · " + first.name, done=True)
+        self.run.setFocus()
+        self.reveal.start(0)
         self.finished.emit(answer)
         if self.closing:
             self.close()
+
+    def reveal_outcome(self):
+        self.editor.ensureWidgetVisible(self.result if self.result.isVisible() else self.state, 0, 8)
 
     def open_folder(self):
         if self.results:
@@ -544,11 +727,19 @@ class Window(QMainWindow):
             self.closing = True
             self.stop()
         else:
+            if hasattr(self, "appearance"):
+                if self._density_screen_handle is not None:
+                    try:self._density_screen_handle.screenChanged.disconnect(self.appearance.geometry_changed)
+                    except (TypeError,RuntimeError):pass
+                    self._density_screen_handle=None
+                self.appearance.close()
             super().closeEvent(event)
 
 
 def launch(files):
     app = QApplication.instance() or QApplication(["pentad-tools"])
+    capture_native_style(app)
+    app.setStyle("Fusion")
     app.setApplicationName("Pentad Tools")
     app.setDesktopFileName("com.github.maxxxbond.PentadTools")
     w = Window(files)

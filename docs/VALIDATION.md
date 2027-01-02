@@ -55,3 +55,9 @@ The installed prior and optimized wheels produced identical results on randomize
 - Merge the two separately developed draft feature sets: expanded file/structured barcode catalog and styled QR renderer/editor. Preserve lazy CLI imports and add the QR verb/discovery fields to the same executable. Version 0.1.0a2 distinguishes the combined review candidate; no release was published.
 - Package-relative engine imports and hostProtocol 1 with fresh FileSession request ownership. Tests inject fake same-named host modules and assert namespace isolation/no sys.path changes/no Qt import, text checksum, exact progress, cancellation before dispatch and during a synthetic writer, private cleanup and independent concurrent sessions.
 - Combined install tests must include both QR PNG/SVG rendering and native decoding, standalone forms, actual Shell and Capture clients, all 30 Shell option/count contracts, and unavailable/old/partial capability gates. Packaging and live compositor verification remain separate.
+
+## Window in Pentad's design (2027-01-02)
+- The window and the QR editor are drawn with Pentad's tokens and cover all 29 GUI actions with their options. The catalog, protocol and CLI did not change.
+- Offscreen tests: 135 ran with PySide6 6.12.1. Three fail in this container with and without this change: one TAR rejection test and two CLI import tests. Tests that need ImageMagick, which is absent there, were skipped.
+- Merge, OCR, video to GIF, PDF passwords, ZIP both ways, barcode reading and QR export ran through the window with real programs. Light, dark and high contrast were looked at in 390 x 760 and 320 x 420 windows.
+- Not checked: a native GNOME or KDE session with this window, a screen reader, and mixed display scales.

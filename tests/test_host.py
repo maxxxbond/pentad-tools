@@ -30,7 +30,7 @@ assert HOST_PROTOCOL == 1
 value = FileSession().run({'operation':'checksum','inputs':[],'text':'Київ','options':{}})
 assert value['ok'] and value['text'] == hashlib.sha256('Київ'.encode()).hexdigest()
 catalog = discovery()
-assert catalog['version'] == '0.1.0a2' and catalog['qrProtocol'] == 1 and catalog['hostProtocol'] == 1
+assert catalog['version'] == '0.1.0a3' and catalog['qrProtocol'] == 1 and catalog['hostProtocol'] == 1
 assert len(catalog['qrThemes']) == 4 and len(catalog['operations']) == 32
 assert sys.path == before
 assert 'PySide6' not in sys.modules

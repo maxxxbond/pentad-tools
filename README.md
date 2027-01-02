@@ -15,6 +15,8 @@ Merge PDFs, shrink a picture, read the text out of a photo, turn a clip into a G
 [![Status: alpha](https://img.shields.io/badge/status-alpha-869677)](#install)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-869677)](#install)
 
+![Pentad Tools: the list of tools, a clip turned into a GIF, and the subtitle options](docs/assets/tools.png)
+
 [What it does](#what-it-does) · [Install](#install) · [Use it in scripts](#use-it-in-scripts) · [The family](#the-pentad-family)
 
 If Tools saves you an upload to a stranger's website, a ⭐ helps other people find it.
@@ -23,7 +25,7 @@ If Tools saves you an upload to a stranger's website, a ⭐ helps other people f
 
 ## What it does
 
-Choose a tool, drop the files, press **Run**. The result appears next to the first file, and an existing file is never overwritten.
+Drop the files, choose a tool, press the button. The result appears next to the first file, and an existing file is never overwritten.
 
 | | Jobs | Needs |
 | --- | --- | --- |
@@ -42,9 +44,13 @@ Choose a tool, drop the files, press **Run**. The result appears next to the fir
 
 A missing program only turns off the jobs that use it. `pentad-tools list` shows what is there and what is missing. [Every job in detail](docs/JOBS.md) has the options and limits.
 
-Drag the files in the list to set the order before you merge PDFs. Nothing starts until you press Run, and Cancel stops the job.
+Drag the files in the list to set the order before you merge PDFs. Nothing starts until you press the button, and Cancel stops the job.
 
-**QR…** makes a code from a link or a text, in four ready styles or your own colors. Save it as PNG or SVG. [More about QR codes](docs/QR.md)
+<p align="center"><img src="docs/assets/tools-qr.png" alt="The same link as a QR code in two styles, in the dark and the light window" width="720"></p>
+
+**QR code** makes a code from a link or a text, in four ready styles or your own colors. Save it as PNG or SVG. [More about QR codes](docs/QR.md)
+
+The window follows your desktop: light or dark, its accent color, its contrast. You can also fix the mode by hand. [The window](docs/PANEL.md) · [Appearance](docs/APPEARANCE.md)
 
 It needs no Pentad, no Hyprland, no online service and nothing running in the background.
 

@@ -3,12 +3,12 @@
 Pentad Tools owns the styled QR renderer and editable preset data. Both the
 standalone Qt editor and Shell client use the same local Python
 renderer, not independently maintained rendering algorithms. In the regular
-Tools window choose **QR…** (Create QR code). Enter text or a URL, select Classic,
-Glacier, Berry or Amber, and optionally expand Customize style for colors,
+Tools window choose **QR code**. Enter text or a URL, select Classic,
+Glacier, Berry or Amber, and optionally open Change the style for colors,
 module shape, outer frame and finder eyes. Save PNG, PNG 2× or SVG via the
 native file dialog. The preview only follows the current input revision; styles
-and saves reuse the validated QR matrix. The editor uses the system palette and
-font, scrolls at small window sizes, exposes accessible control names and accepts
+and saves reuse the validated QR matrix. The editor follows the appearance
+of the Tools window, scrolls at small window sizes, exposes accessible control names and accepts
 keyboard navigation. It does not open or transmit a QR payload.
 
 ## Protocol v1

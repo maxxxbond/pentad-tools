@@ -50,7 +50,7 @@ class QRGui(unittest.TestCase):
         original = self.w.matrix
         self.assertTrue(self.w.preview.renderer().isValid())
         for theme in ("glacier", "berry", "amber"):
-            self.w.theme.setCurrentIndex(self.w.theme.findData(theme))
+            self.w.theme.setCurrentText(theme)
             self.assertFalse(self.w.save.isEnabled())
             self.wait(lambda: self.w.rendered is not None)
             self.assertEqual(self.w.matrix, original)
