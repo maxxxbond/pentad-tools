@@ -1,8 +1,9 @@
 """Small Widgets counterparts of the Shell's sidebar controls. See docs/PANEL.md."""
 
 from functools import lru_cache
-import json
 from pathlib import Path
+from .theme import ROLES
+from .density import DEFAULT as DEFAULT_DENSITY
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
@@ -14,7 +15,6 @@ from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
 
 ASSETS = Path(__file__).with_name("assets")
-ROLES = json.loads((ASSETS / "roles.json").read_text())
 CENTER = Qt.AlignmentFlag.AlignCenter
 LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 
@@ -77,17 +77,22 @@ class Button(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        height = dict(row=56, landing=56, tile=48, mode=68, primary=34, chip=28,
-                      small=28, segment=28).get(kind, 34)
-        self.setFixedHeight(height)
-        if kind == "icon":
-            self.setFixedWidth(height)
-            self.setToolTip(label)
-        elif kind == "mode":
-            self.setFixedWidth(76)
-        elif kind == "small":
-            self.setFixedWidth(QFontMetrics(font(12, 500)).horizontalAdvance(label) + 22)
+        self._density = None
+        self.set_density(DEFAULT_DENSITY)
+        if kind == "icon": self.setToolTip(label)
         self.clicked.connect(lambda: slot())
+
+    def set_density(self,d):
+        if d==self._density:return
+        self._density=d
+        kind=self.kind
+        height=dict(row=d.row,landing=d.landing,tile=d.tile,mode=68,primary=d.button,
+                    chip=d.chip,small=d.chip,segment=d.chip).get(kind,d.button)
+        self.setFixedHeight(height)
+        if kind=='icon': self.setFixedWidth(height)
+        elif kind=='mode': self.setFixedWidth(76)
+        elif kind=='small': self.setFixedWidth(QFontMetrics(font(12,500)).horizontalAdvance(self.text())+2*d.inner+6)
+        self.update()
 
     def sizeHint(self):
         return QSize(60, self.height())
@@ -144,15 +149,16 @@ class Button(QAbstractButton):
                 if self.isDown() or hot:
                     fill(p, r, c["layerPressed" if self.isDown() else "layerHover"], radius)
                 if kind in ("row", "tile", "landing"):
-                    fill(p, QRect(8, h//2-16, 32, 32), c["layerWell"], 6 if kind == "tile" else 8)
-                    icon(p, self.symbol, ink, 24, h/2)
-                    width = w - (84 if kind == "landing" else 56)
+                    pad=self._density.inner; text_x=pad+40
+                    fill(p, QRect(pad, h//2-16, 32, 32), c["layerWell"], 6 if kind == "tile" else 8)
+                    icon(p, self.symbol, ink, pad+16, h/2)
+                    width = max(1,w-text_x-pad-(28 if kind == "landing" else 0))
                     if kind == "landing":
-                        icon(p, "arrow-forward", c["textMuted"], w-24, h/2, 16)
+                        icon(p, "arrow-forward", c["textMuted"], w-pad-16, h/2, 16)
                     y = h//2 - (17 if self.detail else 10)
-                    caption(p, QRect(48, y, width, 20), self.text(), ink, 14, 500, LEFT)
+                    caption(p, QRect(text_x, y, width, 20), self.text(), ink, 14, 500, LEFT)
                     if self.detail:
-                        caption(p, QRect(48, y+19, width, 16), self.detail, c["textMuted"], align=LEFT)
+                        caption(p, QRect(text_x, y+19, width, 16), self.detail, c["textMuted"], align=LEFT)
                 elif kind == "icon":
                     icon(p, self.symbol, ink, w/2, h/2)
                 elif kind == "chip" and selected:
@@ -249,7 +255,7 @@ class Stage(QWidget):
                     c["success" if self.done else "text"], 12, 500)
 
 
-def stylesheet(c):
+def stylesheet(c,d=DEFAULT_DENSITY):
     return """
         QMainWindow#tools { background: %(surface)s; }
         QWidget { color: %(text)s; background: transparent; border: 0; }
@@ -262,10 +268,10 @@ def stylesheet(c):
             selection-background-color: %(accent)s; selection-color: %(onAccentText)s;
             background: %(surfaceRaised)s; border-radius: 8px; border: 2px solid transparent;
         }
-        QPlainTextEdit { padding: 8px; }
-        QLineEdit { background: %(surfaceOverlay)s; padding: 0 12px; placeholder-text-color: %(textMuted)s; }
+        QPlainTextEdit { padding: %(inner)dpx; }
+        QLineEdit { background: %(surfaceOverlay)s; padding: 0 %(searchPadding)dpx; placeholder-text-color: %(textMuted)s; }
         QLineEdit[keyboard="true"]:focus, QListWidget:focus, QPlainTextEdit:focus { border-color: %(accent)s; }
-        QListWidget::item { height: 36px; border-radius: 6px; padding: 0 8px; }
+        QListWidget::item { height: %(listRow)dpx; border-radius: 6px; padding: 0 %(inner)dpx; }
         QListWidget::item:selected { background: %(layerSelected)s; color: %(text)s; }
         QListWidget::item:hover { background: %(layerHover)s; }
         QProgressBar { background: %(surfaceRaised)s; border-radius: 2px; }
@@ -275,4 +281,8 @@ def stylesheet(c):
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
         QToolTip { color: %(text)s; background: %(surfaceOverlay)s; padding: 6px; }
-    """ % c
+        QMenu { color: %(text)s; background: %(surfaceRaised)s; padding: 4px; }
+        QMenu::item { padding: 8px 18px; border-radius: 6px; }
+        QMenu::item:selected { background: %(surfaceOverlay)s; color: %(text)s; }
+        QMenu::indicator { width: 14px; height: 14px; }
+    """ % {**c,"inner":d.inner,"searchPadding":d.inner+4,"listRow":d.list_row}

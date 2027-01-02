@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.pentad-tools" path="/org/gnome/shell/extensions/pentad-tools/">
+    <key name="toggle-tools" type="as"><default>[]</default><summary>Optional shortcut to toggle Tools</summary></key>
+    <key name="hover-to-open" type="b"><default>false</default><summary>Reveal on deliberate edge hover</summary></key>
+  </schema>
+</schemalist>

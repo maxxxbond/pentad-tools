@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import json
+import os
 import re
 import signal
 import sys
@@ -59,10 +60,24 @@ def validate(data):
     return {"operation": op, "inputs": inputs, "options": options}
 
 
+def bind_panel_parent():
+    """Only extension-managed jobs: cancel if the Qt host dies, no orphan helpers."""
+    value = os.environ.get("PENTAD_TOOL_PARENT_PID")
+    if value is None:
+        return
+    import ctypes
+    if not value.isdecimal() or int(value) <= 1 or os.getppid() != int(value):
+        raise engine.Cancelled()
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+    if prctl(1, signal.SIGTERM, 0, 0, 0) != 0 or os.getppid() != int(value):
+        raise engine.Cancelled()
+
+
 def main():
     signal.signal(signal.SIGTERM, engine._cancel)
     signal.signal(signal.SIGINT, engine._cancel)
     try:
+        bind_panel_parent()
         if sys.argv[1:] != ["--protocol", "1"]:
             raise ValueError("Unsupported protocol; use --protocol 1")
         raw = sys.stdin.buffer.read(engine.MAX_REQUEST + 1)

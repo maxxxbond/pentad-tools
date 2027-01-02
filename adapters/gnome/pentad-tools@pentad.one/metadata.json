@@ -1,0 +1,8 @@
+{
+  "uuid": "pentad-tools@pentad.one",
+  "name": "Pentad Tools",
+  "description": "Native GNOME left-edge Pentad Tools panel. The isolated file tool is opened only through the user's explicit edge or shortcut action.",
+  "shell-version": ["51"],
+  "settings-schema": "org.gnome.shell.extensions.pentad-tools",
+  "url": "https://pentad.one"
+}

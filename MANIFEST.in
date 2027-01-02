@@ -2,3 +2,8 @@ include LICENSE TRADEMARK.md NOTICE
 recursive-include LICENSES *.txt
 recursive-include docs *.md
 recursive-include tests *.py
+
+# Optional adapter sources, not built or enabled by the base wheel.
+recursive-include adapters/gnome *.py *.mjs *.js *.json *.css *.xml
+recursive-include adapters/kde CMakeLists.txt PKGBUILD README.md *.cpp *.sh *.desktop pentad-tools-kde
+recursive-include tests/fixtures *.c

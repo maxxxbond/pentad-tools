@@ -1,0 +1,3 @@
+#!/bin/sh
+# Distribution-native Python only (not another Tools virtual environment).
+exec /usr/bin/python -I -m pentad_tools kde-panel "$@"

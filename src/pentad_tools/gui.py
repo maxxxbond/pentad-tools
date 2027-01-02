@@ -2,16 +2,25 @@
 
 from collections import Counter
 import json
+import os
+import re
+import signal
+import sys
+import time
 from pathlib import Path
 from urllib.parse import unquote
-from PySide6.QtCore import QProcess, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import QEvent, QPoint, QProcessEnvironment, QProcess, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QActionGroup, QColor, QDesktopServices, QIcon, QKeySequence, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QListWidget, QListWidgetItem,
-    QMainWindow, QPlainTextEdit, QProgressBar, QWidget,
+    QMainWindow, QMenu, QPlainTextEdit, QProgressBar, QWidget,
 )
-from .appearance import Button, ROLES, Stage, font, glyph, stylesheet, thumbnail
+from .appearance import Button, Stage, font, glyph, stylesheet, thumbnail
 from .catalog import TOOLS
+from .system_appearance import SystemAppearance
+from .qt_density import capture_native_style
+from .density import DEFAULT as DEFAULT_DENSITY
+from .theme import MODE_LABELS, MODES as APPEARANCE_MODES
 from .cli import runner_argv
 from .panel import Catalog, Dial, MODES, box, fits, group_for, label, matches, option_text, scroll
 
@@ -53,14 +62,31 @@ class Inputs(QListWidget):
             event.ignore()  # Bubble external drops to the whole window.
 
 
+def panel_initial_size(value):
+    """Compositor-supplied logical workarea, before the first Wayland commit."""
+    match = re.fullmatch(r"([0-9]{3})x([0-9]{3,5})", value or "")
+    if not match:
+        return 390, 760
+    width, height = map(int, match.groups())
+    return (width, height) if 320 <= width <= 390 and 360 <= height <= 32768 else (390, 760)
+
+
 class Window(QMainWindow):
     finished = Signal(dict)
 
-    def __init__(self, paths=()):
+    def __init__(self, paths=(), *, shell_panel=False):
         super().__init__()
+        self.shell_panel = shell_panel
+        self.density=DEFAULT_DENSITY
+        self._density_updates=0
+        self._density_screen_handle=None
+        self._last_panel_focus = 0.0
+        if shell_panel:
+            self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         self.setObjectName("tools")
         self.setWindowTitle("Pentad Tools")
-        self.resize(390, 760)
+        self.resize(*(panel_initial_size(os.environ.get("PENTAD_GNOME_PANEL_SIZE"))
+                      if shell_panel else (390, 760)))
         self.setMinimumSize(320, 360)
         self.setAcceptDrops(True)
         self.setFont(font())
@@ -77,6 +103,7 @@ class Window(QMainWindow):
 
         self.header = QWidget()
         head = box(self.header, horizontal=True)
+        self.head_layout=head
         self.back = Button("Back to tools", self.go_back, "icon", "arrow-back")
         head.addWidget(self.back)
         self.title = label(role="heading")
@@ -85,11 +112,13 @@ class Window(QMainWindow):
 
         self.selection = QWidget()
         files = box(self.selection, gap=4)
+        self.files_layout=files
         self.inputs = Inputs()
         files.addWidget(self.inputs)
         self.inputs.itemSelectionChanged.connect(self.update_buttons)
         self.inputs.model().rowsMoved.connect(self.refresh)
         buttons = box(gap=4, horizontal=True)
+        self.file_buttons_layout=buttons
         self.count = label()
         buttons.addWidget(self.count, 1)
         self.add = Button("Add", self.pick, "small")
@@ -105,6 +134,7 @@ class Window(QMainWindow):
         self.catalog = Catalog(self.choose, self.pick, self.toggle_theme)
         layout.addWidget(self.catalog, 1)
         self.editor, content = scroll()
+        self.content_layout=content
         layout.addWidget(self.editor, 1)
         content.setSpacing(12)
         self.drop = Button("Drop files here", self.pick, "landing", "input", "or choose local files")
@@ -141,6 +171,10 @@ class Window(QMainWindow):
         content.addWidget(self.result)
         self.openDir = Button("Show in folder", self.open_folder, "primary")
         content.addWidget(self.openDir)
+        if self.shell_panel:
+            # A tall compositor-owned drawer leaves its extra viewport space
+            # below the editor controls, rather than stretching text labels.
+            content.addStretch(1)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.setTextVisible(False)
@@ -160,10 +194,35 @@ class Window(QMainWindow):
                           ("Alt+Down", lambda: self.move_current(1))):
             shortcut = QShortcut(QKeySequence(key), self.inputs, activated=slot)
             shortcut.setContext(Qt.WidgetShortcut)
-        self.use_theme("light" if QApplication.styleHints().colorScheme() == Qt.ColorScheme.Light else "dark")
+        self.appearance = SystemAppearance(parent=self)
+        self.appearance.changed.connect(self.apply_theme)
+        self.appearance.densityChanged.connect(self.apply_density)
+        self.apply_density(self.appearance.density)
+        self.apply_theme(self.appearance.current)
         self.refresh()
         self.add_files(paths)
         self.catalog.search.setFocus()
+        if self.shell_panel:
+            # Native compositor owns visibility and focus; local messages carry no file data.
+            key = QShortcut(QKeySequence("Ctrl+Escape"), self, activated=self.request_panel_hide)
+            key.setContext(Qt.WindowShortcut)
+            QApplication.instance().installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        # Only a genuine local pointer press in this owned panel. External
+        # drag offers, mouse moves, synthetic Qt events and other windows are ignored.
+        if (self.shell_panel and event.type() == QEvent.MouseButtonPress
+                and event.spontaneous() and event.button() == Qt.LeftButton
+                and isinstance(watched, QWidget) and watched.window() is self):
+            now = time.monotonic()
+            if now - self._last_panel_focus >= .075:
+                self._last_panel_focus = now
+                print("FOCUS", flush=True)
+        return super().eventFilter(watched, event)
+
+    def request_panel_hide(self):
+        if self.shell_panel:
+            print("HIDE", flush=True)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -171,15 +230,62 @@ class Window(QMainWindow):
 
     def fit_preview(self):
         rows = min(3 if self.height() >= 500 else 2, self.inputs.count())
-        self.inputs.setFixedHeight(rows * 36 + 4)
-        room = self.height() - 416 - 36 * max(0, rows - 1)
-        self.stage.setFixedHeight(max(110, min(220, round((self.width() - 32) * .56), room)))
+        d=self.density
+        self.inputs.setFixedHeight(rows*d.list_row+4)
+        room=self.height()-416-d.list_row*max(0,rows-1)-2*(d.button-34)-5*(d.section_gap-12)
+        self.stage.setFixedHeight(max(110,min(220,round((self.width()-2*d.editor)*.56),room)))
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        handle=self.windowHandle()
+        if handle is not None and handle is not self._density_screen_handle and hasattr(self,'appearance'):
+            if self._density_screen_handle is not None:
+                try:self._density_screen_handle.screenChanged.disconnect(self.appearance.geometry_changed)
+                except (TypeError,RuntimeError):pass
+            self._density_screen_handle=handle
+            handle.screenChanged.connect(self.appearance.geometry_changed)
+
+    def event(self,event):
+        if event.type()==getattr(QEvent,'DevicePixelRatioChange',None) and hasattr(self,'appearance'):
+            self.appearance.geometry_changed()
+        return super().event(event)
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type()==QEvent.StyleChange and hasattr(self,'appearance'):
+            self.appearance.style_changed()
+
+    def apply_density(self,d):
+        if d==self.density:return
+        before=self.density
+        self.density=d;self._density_updates+=1
+        pad=d.editor if self.operation else d.outer
+        self.page.layout().setContentsMargins(pad,pad,pad,pad)
+        self.page.layout().setSpacing(d.gap_y)
+        self.head_layout.setSpacing(d.gap_x)
+        if hasattr(self,"heading_layout"):self.heading_layout.setSpacing(d.gap_x)
+        self.files_layout.setSpacing(d.tight_y);self.file_buttons_layout.setSpacing(d.tight_x)
+        self.content_layout.setSpacing(d.section_gap)
+        self.track.setFixedHeight(d.chip+6)
+        self.catalog.apply_density(d)
+        for button in self.findChildren(Button): button.set_density(d)
+        self.fit_preview()
+        # Keep geometry-only changes local to the three native input widgets;
+        # avoid repolishing the entire drawer when a desktop density changes.
+        if before.inner!=d.inner:
+            self.catalog.search.setStyleSheet(f'QLineEdit {{ padding: 0 {d.inner+4}px; }}')
+            self.result.setStyleSheet(f'QPlainTextEdit {{ padding: {d.inner}px; }}')
+        if (before.inner,before.list_row)!=(d.inner,d.list_row):
+            self.inputs.setStyleSheet(f'QListWidget::item {{ height: {d.list_row}px; padding: 0 {d.inner}px; }}')
 
     def use_theme(self, name):
-        self.colors = ROLES[name]
-        self.dark = name == "dark"
+        self.appearance.set_mode(name)
+
+    def apply_theme(self, state):
+        self.colors = state.roles
+        self.dark = state.scheme == "dark"
         self.catalog.theme.symbol = "light-mode" if self.dark else "dark-mode"
-        hint = "Use light theme" if self.dark else "Use dark theme"
+        hint = f"Appearance: {MODE_LABELS[state.mode]} ({state.scheme}{', high contrast' if state.high_contrast else ''})"
         self.catalog.theme.setAccessibleName(hint)
         self.catalog.theme.setToolTip(hint)
         self.setStyleSheet(stylesheet(self.colors))
@@ -191,7 +297,27 @@ class Window(QMainWindow):
         self.update()
 
     def toggle_theme(self):
-        self.use_theme("light" if self.dark else "dark")
+        # One compact affordance, explicit modes; no new persistent controls.
+        menu = QMenu(self.catalog.theme)
+        menu.setAccessibleName("Appearance mode")
+        menu.setFont(font())
+        palette=menu.palette()
+        for role,token in ((QPalette.WindowText,"text"),(QPalette.Text,"text"),
+                           (QPalette.Window,"surfaceRaised"),(QPalette.Base,"surfaceRaised"),
+                           (QPalette.Highlight,"surfaceOverlay"),(QPalette.HighlightedText,"text")):
+            palette.setColor(role,QColor(self.colors[token]))
+        menu.setPalette(palette)
+        group = QActionGroup(menu)
+        group.setExclusive(True)
+        for mode in APPEARANCE_MODES:
+            action = menu.addAction(MODE_LABELS[mode])
+            action.setCheckable(True)
+            group.addAction(action)
+            action.setChecked(self.appearance.mode == mode)
+            action.triggered.connect(lambda _checked, m=mode: self.use_theme(m))
+        menu.aboutToHide.connect(menu.deleteLater)
+        anchor = self.catalog.theme.mapToGlobal(QPoint(0, -menu.sizeHint().height()))
+        menu.popup(anchor)
 
     def find(self):
         if not self.job:
@@ -268,7 +394,7 @@ class Window(QMainWindow):
         paths = self.paths()
         count = len(paths)
         editing = bool(self.operation)
-        pad = 16 if editing else 8
+        pad = self.density.editor if editing else self.density.outer
         self.page.layout().setContentsMargins(pad, pad, pad, pad)
         self.catalog.setVisible(not editing)
         self.header.setVisible(editing)
@@ -497,6 +623,28 @@ class Window(QMainWindow):
         self.status("Working…")
         proc = QProcess(self)
         self.job = proc
+        if self.shell_panel:
+            env = QProcessEnvironment.systemEnvironment()
+            env.insert("PENTAD_TOOL_PARENT_PID", str(os.getpid()))
+            for variable in ("WAYLAND_SOCKET", "WAYLAND_DISPLAY", "DISPLAY", "PENTAD_GNOME_ADAPTER", "PENTAD_GNOME_PANEL_SIZE"):
+                env.remove(variable)
+            proc.setStandardErrorFile(QProcess.nullDevice())
+            proc.setProcessEnvironment(env)
+            # Stream result bytes and bound memory even if a worker fails.
+            self._panel_output = bytearray()
+            self._panel_overflow = False
+            def drain():
+                chunk = bytes(proc.readAllStandardOutput())
+                if len(self._panel_output) + len(chunk) > 1024 * 1024:
+                    self._panel_overflow = True
+                    self.stop()
+                elif not self._panel_overflow:
+                    self._panel_output.extend(chunk)
+            proc.readyReadStandardOutput.connect(drain)
+            deadline = QTimer(proc)
+            deadline.setSingleShot(True)
+            deadline.timeout.connect(lambda: self.stop() if self.job is proc else None)
+            deadline.start(3600 * 1000)
 
         def ready():
             proc.write(data)
@@ -517,17 +665,29 @@ class Window(QMainWindow):
         if self.job:
             self.state.setText("Canceling…")
             self.cancel.setEnabled(False)
-            self.job.terminate()
+            proc = self.job
+            proc.terminate()
+            if self.shell_panel:
+                QTimer.singleShot(5000, lambda: proc.kill() if self.job is proc else None)
 
     def complete(self, proc, error=""):
         if self.job is not proc:
             return
         try:
-            answer = json.loads(bytes(proc.readAllStandardOutput()))
+            tail = bytes(proc.readAllStandardOutput())
+            if self.shell_panel:
+                if self._panel_overflow or len(self._panel_output) + len(tail) > 1024 * 1024:
+                    raise ValueError("File tool result exceeds size limit")
+                tail = bytes(self._panel_output) + tail
+            answer = json.loads(tail)
+            if not isinstance(answer, dict):
+                raise ValueError("Invalid file tool response")
         except (ValueError, UnicodeError):
             answer = {
                 "ok": False,
-                "reason": error or "The file tool stopped before returning a result.",
+                "reason": error or ("The file tool returned an oversized result."
+                    if self.shell_panel and self._panel_overflow else
+                    "The file tool stopped before returning a result."),
             }
         self.job = None
         proc.deleteLater()
@@ -573,14 +733,41 @@ class Window(QMainWindow):
             self.closing = True
             self.stop()
         else:
+            if hasattr(self, "appearance"):
+                if self._density_screen_handle is not None:
+                    try:self._density_screen_handle.screenChanged.disconnect(self.appearance.geometry_changed)
+                    except (TypeError,RuntimeError):pass
+                    self._density_screen_handle=None
+                self.appearance.close()
+            if self.shell_panel:
+                QApplication.instance().removeEventFilter(self)
             super().closeEvent(event)
 
 
-def launch(files):
+def launch(files, *, shell_panel=False):
     app = QApplication.instance() or QApplication(["pentad-tools"])
+    if shell_panel and app.platformName() != "wayland":
+        print("GNOME Tools requires native Wayland.", file=sys.stderr)
+        return 2
+    capture_native_style(app)
     app.setStyle("Fusion")
     app.setApplicationName("Pentad Tools")
     app.setDesktopFileName("com.github.maxxxbond.PentadTools")
-    w = Window(files)
+    w = Window(files, shell_panel=shell_panel)
+    if shell_panel:
+        # SIGTERM from the owned GNOME extension gets graceful Qt close/cancel.
+        # Python signal handlers are dispatched while a small Qt timer re-enters Python.
+        terminating = [False]
+        def on_term(_signum, _frame):
+            terminating[0] = True
+        signal.signal(signal.SIGTERM, on_term)
+        signal.signal(signal.SIGINT, on_term)
+        keepalive = QTimer(w)
+        def tick():
+            if terminating[0]:
+                keepalive.stop()
+                w.close()
+        keepalive.timeout.connect(tick)
+        keepalive.start(100)
     w.show()
     return app.exec()

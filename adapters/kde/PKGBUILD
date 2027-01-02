@@ -1,0 +1,24 @@
+# Local source-only recipe; build in an Arch/Plasma Wayland packaging environment.
+# Parent Tools must already be packaged system-wide with native PySide6.
+pkgname=pentad-tools-kde
+pkgver=0.1.0a1
+pkgrel=1
+pkgdesc='Optional KWin native Wayland sidebar for Pentad Tools'
+arch=('x86_64')
+url='https://github.com/maxxxbond/pentad-tools'
+license=('GPL-3.0-only')
+# These exact revisions prevent an unattended Qt private ABI mismatch. Rebuild
+# and rerun native validation after Qt/LayerShellQt distro upgrades.
+depends=('pentad-tools=0.1.0a1' 'pyside6=6.12.1-2' 'shiboken6=6.12.1-2' 'qt6-base=6.12.1-2' 'qt6-wayland=6.12.1-1' 'layer-shell-qt=6.8.4-1' 'wayland')
+makedepends=('cmake' 'gcc' 'pkgconf' 'make')
+source=()
+sha256sums=()
+
+build() {
+    cmake -S "$startdir" -B "$srcdir/kde-build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build "$srcdir/kde-build"
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/kde-build"
+}

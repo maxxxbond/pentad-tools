@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Pentad Tools Drag Edge
+Comment=Enable the passive left-edge drag target for this session
+Exec=pentad-tools-kde --edge
+Icon=com.github.maxxxbond.PentadTools
+Terminal=false
+NoDisplay=false
+OnlyShowIn=KDE;
+Categories=Utility;

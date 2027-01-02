@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Pentad Tools Sidebar
+Comment=Open the left-edge file tools panel
+Exec=pentad-tools-kde
+Icon=com.github.maxxxbond.PentadTools
+Terminal=false
+NoDisplay=false
+OnlyShowIn=KDE;
+Categories=Utility;

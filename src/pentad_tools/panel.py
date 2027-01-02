@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 from .appearance import Button, font, icon
+from .density import DEFAULT as DEFAULT_DENSITY
 from .catalog import TOOLS
 
 
@@ -97,7 +98,7 @@ class Search(QLineEdit):
     def paintEvent(self, event):
         super().paintEvent(event)
         with QPainter(self) as p:
-            icon(p, "search", self.window().colors["textMuted"], 20, self.height()/2)
+            icon(p, "search", self.window().colors["textMuted"], getattr(self.window(),"density",DEFAULT_DENSITY).inner+12, self.height()/2)
 
     def keyPressEvent(self, event: QKeyEvent):
         if event.key() in (Qt.Key_Down, Qt.Key_Up):
@@ -128,12 +129,14 @@ class Catalog(QWidget):
             chip.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             filters.addWidget(chip)
         self.area, content = scroll()
+        self.content_layout=content
         layout.addWidget(self.area, 1)
         self.quick = label("Quick actions")
         self.quick.setFixedHeight(28)
         self.quick.setIndent(14)
         content.addWidget(self.quick)
         grid = QGridLayout()
+        self.grid_layout=grid
         grid.setSpacing(8)
         content.addLayout(grid)
         self.tiles = []
@@ -157,6 +160,7 @@ class Catalog(QWidget):
         self.landing = Button("Choose files", pick, "landing", "folder-open", "or drop local files here")
         layout.addWidget(self.landing)
         foot = box(horizontal=True)
+        self.foot_layout=foot
         layout.addLayout(foot)
         self.search = Search()
         self.search.setAccessibleName("Find a tool or action")
@@ -170,11 +174,23 @@ class Catalog(QWidget):
         self.search.returnPressed.connect(self.launch)
         self.search.escape.connect(lambda: self.filter("All"))
         foot.addWidget(self.search, 1)
-        self.theme = Button("Switch theme", theme, "icon", "light-mode")
+        self.theme = Button("Appearance", theme, "icon", "light-mode")
         foot.addWidget(self.theme)
         self.previewing = False
         self.paths = []
         self.filter("All")
+
+    def apply_density(self,d):
+        self.layout().setContentsMargins(d.outer,d.outer,d.outer,d.outer)
+        self.layout().setSpacing(d.gap_y)
+        self.filters_layout.setSpacing(d.tight_x)
+        self.content_layout.setSpacing(d.tight_y)
+        self.grid_layout.setHorizontalSpacing(d.gap_x);self.grid_layout.setVerticalSpacing(d.gap_y)
+        self.foot_layout.setSpacing(d.gap_x)
+        for heading in (self.quick,*self.headings.values()):
+            heading.setFixedHeight(d.heading);heading.setIndent(d.inner+6)
+        self.search.setFixedHeight(d.search)
+        self.search.setTextMargins(d.inner+16,0,0,0)
 
     def preview(self, incoming):
         # Never inspect file contents or submit an operation on hover.

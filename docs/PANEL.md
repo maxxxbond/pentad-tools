@@ -1,6 +1,6 @@
 # The standalone Tools panel
 
-Open `pentad-tools gui` or pass local names after `gui`. This is a regular, resizable desktop window. The desktop controls its decorations, picker, file manager and where it appears. The panel uses the system light or dark preference at launch when Qt reports one, with dark as the fallback. The theme button changes this window for the session.
+Open `pentad-tools gui` or pass local names after `gui`. This is a regular, resizable desktop window. The desktop controls its decorations, picker, file manager and where it appears. System appearance follows genuine portal/Qt events and optional native GNOME semantic colors. The theme button offers System, Light, Dark and High contrast for the current process. See [platform semantic colors](NATIVE-APPEARANCE.md) for role mappings, fallback and native validation boundaries.
 
 ## Working with files
 
